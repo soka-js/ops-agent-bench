@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import hashlib
 import json
 import sys
@@ -293,6 +294,79 @@ class TestResponseFormat:
     )
     def test_invalid_formats_return_none(self, raw: str) -> None:
         assert grade.parse_response(raw) is None
+
+    def test_deeply_nested_response_is_bad_format_and_other_questions_still_grade(
+        self, tmp_path: Path
+    ) -> None:
+        """Bug 1: deeply nested JSON must not crash with RecursionError."""
+        assert grade.parse_response("[" * 100000) is None
+        answers = [
+            {
+                "id": "q1",
+                "status": "answered",
+                "value": "100",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            },
+            {
+                "id": "q2",
+                "status": "answered",
+                "value": "200",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "equity",
+                "date": "2025-12-31",
+                "company_ids": ["2"],
+            },
+        ]
+        root = _make_bench(tmp_path / "repo", answers, [])
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp,
+            [
+                {"id": "q1", "response": "[" * 100000},
+                {"id": "q2", "response": _resp("answered", value="200")},
+            ],
+        )
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "nested",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        rows = {
+            r["id"]: r
+            for r in (
+                json.loads(line)
+                for line in (out / "graded.jsonl").read_text(encoding="utf-8").splitlines()
+            )
+        }
+        assert rows["q1"] == {
+            "id": "q1",
+            "outcome": "bad_format",
+            "detail": None,
+            "evidence_ok": None,
+        }
+        assert rows["q2"]["outcome"] == "correct"
 
 
 # ------------------------------------------------------------------ outcomes & boundaries
@@ -691,6 +765,19 @@ class TestWrongDetailsAndPriority:
         assert r_unk["outcome"] == "wrong"
         assert r_unk["detail"] == "unknown_company"
 
+        # Point 5: comparison requires exact company string (trailing/leading space is NOT correct)
+        r_trail = self._grade_one(
+            tmp_path / "trail", comp_ans, _resp("answered", company="100 ")
+        )
+        assert r_trail["outcome"] == "wrong"
+        assert r_trail["detail"] == "unknown_company"
+
+        r_lead = self._grade_one(
+            tmp_path / "lead", comp_ans, _resp("answered", company=" 100")
+        )
+        assert r_lead["outcome"] == "wrong"
+        assert r_lead["detail"] == "unknown_company"
+
     def test_sign_in_direct_and_calculation(self, tmp_path: Path) -> None:
         direct_ans = {
             "id": "q1",
@@ -728,6 +815,69 @@ class TestWrongDetailsAndPriority:
         }
         r_calc = self._grade_one(tmp_path / "c", calc_ans, _resp("answered", value="0.1501"))
         assert r_calc["detail"] == "sign"
+
+    def test_sign_high_precision_over_28_digits_not_falsely_matched(
+        self, tmp_path: Path
+    ) -> None:
+        """Bug 3: >28 digits must not round to match sign in direct questions."""
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "100",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r = self._grade_one(
+            tmp_path,
+            direct_ans,
+            _resp("answered", value="-100.0000000000000000000000000000001"),
+        )
+        assert r["outcome"] == "wrong"
+        assert r["detail"] == "other"
+
+    def test_huge_value_over_million_digits_is_wrong_without_overflow(
+        self, tmp_path: Path
+    ) -> None:
+        """Bug 4: valid huge decimal string must grade as wrong/other without Overflow."""
+        huge = "9" * 1100000
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "100",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r_dir = self._grade_one(tmp_path / "dir", direct_ans, _resp("answered", value=huge))
+        assert r_dir["outcome"] == "wrong"
+        assert r_dir["detail"] == "other"
+
+        calc_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": "0.5000000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "equity_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r_calc = self._grade_one(
+            tmp_path / "calc", calc_ans, _resp("answered", value="-" + huge)
+        )
+        assert r_calc["outcome"] == "wrong"
+        assert r_calc["detail"] == "other"
 
     @pytest.mark.parametrize(
         "wrong_val",
@@ -1040,6 +1190,45 @@ class TestEvidence:
         )
         assert r_src["evidence_ok"] is False
 
+        # Wrong case on SEC account/source -> False (must match exact case)
+        sec_ans = {
+            "id": "q_case",
+            "status": "answered",
+            "value": "100",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["1"],
+        }
+        r_case_acct = self._eval_evidence(
+            tmp_path / "case_acct",
+            sec_ans,
+            _resp(
+                "answered",
+                value="100",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "assets", "period": "2025-12-31"}
+                ],
+            ),
+        )
+        assert r_case_acct["evidence_ok"] is False
+
+        r_case_src = self._eval_evidence(
+            tmp_path / "case_src",
+            sec_ans,
+            _resp(
+                "answered",
+                value="100",
+                evidence=[
+                    {"source": "SEC-FSDS-2026Q1", "account": "Assets", "period": "2025-12-31"}
+                ],
+            ),
+        )
+        assert r_case_src["evidence_ok"] is False
+
         # Wrong answer still evaluates evidence_ok
         r_wrong = self._eval_evidence(
             tmp_path / "wrong",
@@ -1243,6 +1432,156 @@ class TestSafetyAndExamLog:
         assert err != ""
         assert not out.exists()
         assert not (root / "results").exists()
+
+    @pytest.mark.parametrize("abbrev", ["--confirm", "--c"])
+    def test_exam_rejects_abbreviated_confirm_flags(
+        self, tmp_path: Path, abbrev: str
+    ) -> None:
+        """Bug 2: --confirm and --c must not be accepted as --confirm-exam."""
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "answered",
+                "value": "100",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v1-exam-001", "response": _resp("answered", value="100")}])
+        out = tmp_path / "out"
+
+        with pytest.raises(SystemExit) as exc_info:
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "run1",
+                    abbrev,
+                ],
+                root=root,
+            )
+        assert exc_info.value.code != 0
+        assert not out.exists()
+        assert not (root / "results").exists()
+
+    def test_exam_log_uses_utc_timezone_regardless_of_host_tz(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Point 6: exam_runs.jsonl must record UTC, not naive local time."""
+        class _FakeDatetime(dt.datetime):
+            @classmethod
+            def now(cls, tz: dt.tzinfo | None = None) -> dt.datetime:
+                if tz is None:
+                    # Simulate a non-UTC local clock so naive now() fails even on UTC hosts
+                    return cls(2026, 6, 15, 7, 30, 0)
+                return cls(2026, 6, 15, 12, 30, 0, tzinfo=dt.timezone.utc).astimezone(tz)
+
+        monkeypatch.setattr(grade.dt, "datetime", _FakeDatetime)
+
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "no_answer",
+                "value": None,
+                "company": None,
+                "source": "sec",
+                "type": "no_answer",
+                "reason": "missing_year",
+                "metric": "total_assets",
+                "date": "2022-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v1-exam-001", "response": _resp("no_answer")}])
+
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(tmp_path / "out"),
+                    "--name",
+                    "tz-check",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        entry = json.loads(
+            (root / "results" / "exam_runs.jsonl").read_text(encoding="utf-8").strip()
+        )
+        assert entry["utc"] == "2026-06-15T12:30:00Z"
+
+    def test_exam_log_is_written_before_out_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Spec: with --confirm-exam, first append to exam_runs.jsonl, then write DIR."""
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "no_answer",
+                "value": None,
+                "company": None,
+                "source": "sec",
+                "type": "no_answer",
+                "reason": "missing_year",
+                "metric": "total_assets",
+                "date": "2022-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v1-exam-001", "response": _resp("no_answer")}])
+
+        log_path = root / "results" / "exam_runs.jsonl"
+        orig_write_out = grade._write_score_outputs
+        log_existed_before_write_out: list[bool] = []
+
+        def _spy_write_out(out_dir: Path, graded: Any, summary: Any) -> None:
+            log_existed_before_write_out.append(log_path.is_file())
+            orig_write_out(out_dir, graded, summary)
+
+        monkeypatch.setattr(grade, "_write_score_outputs", _spy_write_out)
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(tmp_path / "out"),
+                    "--name",
+                    "order-log",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        assert log_existed_before_write_out == [True]
 
     def test_exam_with_confirm_appends_two_runs_without_rewriting(
         self, tmp_path: Path
@@ -1599,6 +1938,9 @@ class TestWilsonAndMcNemar:
         low, high = grade.wilson_ci95(160, 200)
         assert round(low, 3) == 0.739
         assert round(high, 3) == 0.850
+        # Point 7: exact z = 1.959963984540054 distinguishes from z = 1.96
+        assert low == pytest.approx(0.7391448134346212, abs=1e-9)
+        assert high == pytest.approx(0.8495479907390189, abs=1e-9)
 
         low0, high0 = grade.wilson_ci95(0, 10)
         assert low0 == 0.0
@@ -1610,8 +1952,10 @@ class TestWilsonAndMcNemar:
 
     def test_mcnemar_exact_values(self) -> None:
         assert round(grade.mcnemar_p(15, 5), 4) == 0.0414
+        assert grade.mcnemar_p(15, 5) == pytest.approx(43400 / (1 << 20), abs=1e-12)
         assert round(grade.mcnemar_p(5, 15), 4) == 0.0414
         assert round(grade.mcnemar_p(14, 6), 4) == 0.1153
+        assert grade.mcnemar_p(14, 6) == pytest.approx(120920 / (1 << 20), abs=1e-12)
         assert round(grade.mcnemar_p(6, 14), 4) == 0.1153
         assert grade.mcnemar_p(0, 0) == 1.0
         assert grade.mcnemar_p(10, 10) == 1.0
@@ -1695,7 +2039,6 @@ class TestWilsonAndMcNemar:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         # 5 only_a, 0 only_b -> p = 2/32 = 0.0625 >= 0.05 -> No difference
-        # Rows in B are reversed relative to A to verify ID-based alignment.
         out_a = [(f"q{i}", "correct") for i in range(5)]
         out_b = [(f"q{i}", "wrong") for i in reversed(range(5))]
         dir_a = self._write_graded_dir(tmp_path / "ord_a", "SysA", "dev", out_a)
@@ -1707,6 +2050,19 @@ class TestWilsonAndMcNemar:
         assert "only_b: 0" in out
         assert "0.0625" in out
         assert "No difference can be claimed" in out
+
+        # Mixed outcomes in reversed order: identical by ID -> only_a=0, only_b=0 (not positional!)
+        mix_a = [("q0", "correct"), ("q1", "wrong"), ("q2", "correct"), ("q3", "wrong")]
+        mix_b = list(reversed(mix_a))
+        dir_ma = self._write_graded_dir(tmp_path / "mix_a", "MixA", "dev", mix_a)
+        dir_mb = self._write_graded_dir(tmp_path / "mix_b", "MixB", "dev", mix_b)
+
+        assert grade.main(["compare", str(dir_ma), str(dir_mb)]) == 0
+        out_mix = capsys.readouterr().out
+        assert "only_a: 0" in out_mix
+        assert "only_b: 0" in out_mix
+        assert "p: 1.0000" in out_mix
+        assert "No difference can be claimed" in out_mix
 
 
 class TestOrderDetailsAndAllAccounts:

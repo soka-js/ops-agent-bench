@@ -25,8 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BENCHMARK_VERSION = "v1"
 WILSON_Z = 1.959963984540054
 CALC_TOLERANCE = Decimal("0.0001")
-SCALE_FACTORS: tuple[Decimal, ...] = (Decimal("1000"), Decimal("1000000"))
-PERCENT_FACTOR = Decimal("100")
+SCALE_SHIFTS: tuple[int, ...] = (-6, -3, 3, 6)
+PERCENT_SHIFT = 2
+PERCENT_TOLERANCE = Decimal("0.01")
 MCNEMAR_ALPHA = 0.05
 
 VALUE_PATTERN = re.compile(r"\A-?[0-9]+(?:\.[0-9]+)?\Z")
@@ -174,9 +175,12 @@ def _parse_decimal(text: str, context: str) -> Decimal:
     return val
 
 
-def _decimal_prec(*values: Decimal) -> int:
-    max_digits = max((len(v.as_tuple().digits) for v in values), default=28)
-    return max(50, max_digits + 20)
+def _expected_prec_and_exp(expected: Decimal) -> tuple[int, int]:
+    digits = len(expected.as_tuple().digits)
+    adj = abs(expected.adjusted())
+    prec = max(50, digits + 20, adj + 20)
+    max_exp = max(999_999, adj + 20)
+    return prec, max_exp
 
 
 # ------------------------------------------------------------------ format parsing
@@ -202,7 +206,7 @@ def parse_response(text: str) -> ParsedResponse | None:
         return None
     try:
         obj = _strict_json_loads(text)
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(obj, dict) or set(obj.keys()) != RESPONSE_KEYS:
         return None
@@ -303,7 +307,7 @@ def _iter_jsonl_dicts(path: Path) -> list[tuple[int, dict[str, Any]]]:
         for line_no, line in enumerate(f, 1):
             try:
                 obj = _strict_json_loads(line)
-            except (json.JSONDecodeError, ValueError) as exc:
+            except (json.JSONDecodeError, ValueError, RecursionError) as exc:
                 raise GradeError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
             if not isinstance(obj, dict):
                 raise GradeError(f"{path}:{line_no}: expected JSON object")
@@ -370,28 +374,40 @@ def _load_responses(responses_path: Path, valid_ids: frozenset[str]) -> dict[str
 
 
 def _values_match(qtype: str, candidate: Decimal, expected: Decimal) -> bool:
-    with localcontext() as ctx:
-        ctx.prec = _decimal_prec(candidate, expected)
-        if qtype == "direct":
-            return candidate == expected
-        if qtype == "calculation":
-            return abs(candidate - expected) <= CALC_TOLERANCE
+    if qtype == "direct":
+        return candidate == expected
+    if qtype == "calculation":
+        prec, max_exp = _expected_prec_and_exp(expected)
+        with localcontext() as ctx:
+            ctx.prec = prec
+            ctx.Emax = max_exp
+            ctx.Emin = -max_exp
+            low = expected - CALC_TOLERANCE
+            high = expected + CALC_TOLERANCE
+        return low <= candidate <= high
     raise GradeError(f"cannot compare numeric values for question type {qtype!r}")
 
 
 def _is_scale_match(candidate: Decimal, expected: Decimal) -> bool:
+    prec, max_exp = _expected_prec_and_exp(expected)
     with localcontext() as ctx:
-        ctx.prec = _decimal_prec(candidate, expected) + 10
-        return any(
-            candidate * factor == expected or candidate == expected * factor
-            for factor in SCALE_FACTORS
-        )
+        ctx.prec = prec
+        ctx.Emax = max_exp
+        ctx.Emin = -max_exp
+        targets = tuple(expected.scaleb(shift) for shift in SCALE_SHIFTS)
+    return any(candidate == target for target in targets)
 
 
 def _is_percent_match(candidate: Decimal, expected: Decimal) -> bool:
+    prec, max_exp = _expected_prec_and_exp(expected)
     with localcontext() as ctx:
-        ctx.prec = _decimal_prec(candidate, expected) + 10
-        return abs(candidate - expected * PERCENT_FACTOR) <= CALC_TOLERANCE * PERCENT_FACTOR
+        ctx.prec = prec
+        ctx.Emax = max_exp
+        ctx.Emin = -max_exp
+        scaled = expected.scaleb(PERCENT_SHIFT)
+        low = scaled - PERCENT_TOLERANCE
+        high = scaled + PERCENT_TOLERANCE
+    return low <= candidate <= high
 
 
 def _is_other_metric_match(ans: AnswerRecord, candidate: Decimal, facts: FactsMap) -> bool:
@@ -419,7 +435,7 @@ def _classify_wrong_detail(
 
     candidate = _parse_decimal(parsed.value, ans.qid)
     expected = ans.value
-    if _values_match(ans.qtype, -candidate, expected):
+    if _values_match(ans.qtype, candidate.copy_negate(), expected):
         return "sign"
     if ans.qtype == "direct" and _is_scale_match(candidate, expected):
         return "scale"
@@ -840,11 +856,14 @@ def _print_compare_result(res: CompareResult) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Grade benchmark v1 responses and compare two graded runs."
+        description="Grade benchmark v1 responses and compare two graded runs.",
+        allow_abbrev=False,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    score_p = sub.add_parser("score", help="Grade a JSONL file of responses.")
+    score_p = sub.add_parser(
+        "score", help="Grade a JSONL file of responses.", allow_abbrev=False
+    )
     score_p.add_argument("--split", required=True, choices=("dev", "exam"))
     score_p.add_argument("--responses", required=True, help="Input JSONL responses file")
     score_p.add_argument("--out", required=True, help="Output directory (must not exist)")
@@ -853,7 +872,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--confirm-exam", action="store_true", help="Required to grade the exam split"
     )
 
-    comp_p = sub.add_parser("compare", help="Compare two graded output directories.")
+    comp_p = sub.add_parser(
+        "compare", help="Compare two graded output directories.", allow_abbrev=False
+    )
     comp_p.add_argument("dir_a", help="First graded directory")
     comp_p.add_argument("dir_b", help="Second graded directory")
     return parser
