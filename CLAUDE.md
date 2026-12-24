@@ -89,20 +89,23 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 ## Estado (2026-12-23)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- Pruebas en Windows (Python 3.14.7): 21 de 21 en verde.
+- Pruebas en Windows (Python 3.14.7): 64 de 64 en verde.
 - Repo git local en `main`, sin remoto.
 - Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md),
   [ADR 0008](docs/adr/0008-especificacion-del-banco.md) y
   [ADR 0009](docs/adr/0009-generacion-del-banco.md).
-- El banco se construye en la rama `banco-v1`: tarea 06 (Antigravity) y tarea 07 (correr el
-  carril y verificar la entrega).
+- **Banco v1 congelado** en `benchmark/v1/`: 200 preguntas de examen y 40 de ajuste. No se edita;
+  un cambio crea `v2`. `tests/test_benchmark_v1.py` fija los SHA-256 y lo reconstruye.
+- La respuesta exacta tiene dos cálculos independientes, `scripts/calc.py` (Antigravity) y
+  `scripts/calc_sql.py` (Claude Code). Coinciden en 4.620 empresas y 49.417 valores.
+- El agente y la línea base solo pueden ver `questions.jsonl`. Nada que corra un agente debe
+  tener acceso al resto de `benchmark/`.
 - DuckDB 2.0.1 instalado en `.venv`: primera dependencia del proyecto.
-- Cálculo en SQL hecho y sellado fuera del repo; su SHA-256 está en el log de la tarea 04.
-  No se abre ni se comenta en el repo hasta que Antigravity entregue el suyo.
 - Carril de Antigravity preparado en el disco: `AGENTS.md` y `.agents/`, copiados de
-  `claude-biblioteca` y fuera de git. Todavía no se ha corrido en este proyecto.
+  `claude-biblioteca` y fuera de git. Primera corrida, tarea 06: 10,1 minutos y la cuota de Gemini
+  pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Meta 1. Tarea 07. Cuando termine, Claude revisa la rama `banco-v1` desde el chat. Después, con
-el sí de SOKA: unirla a `main`, traer el cálculo en SQL al repo y congelar el banco en
-`benchmark/v1/` con su SHA-256, antes de correr cualquier agente.
+Meta 1. Falta el calificador: el programa que aplica el criterio de acierto (E5) a las respuestas
+de un agente. Claude trae desde el chat sus reglas para que SOKA las apruebe. Va antes de correr
+la línea base o cualquier agente, porque el criterio también se pre-registra (E6).

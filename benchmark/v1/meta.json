@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "seed": "664df6c0bac13a474bb92d28aeb652d94189f6c8d0148b7518652cc76f736122",
+  "inputs": {
+    "companies.csv": "fb95f2d55aaea0556eadf2c3474dbcd34b9339a33d1a7bd8ce8ef29e0113d0b2",
+    "facts.csv": "3de70f5f441ae711aaf74ac2f96d059bf9ba125b2c3f99648c722ca47f5c0266"
+  },
+  "files": {
+    "exam/questions.jsonl": "c4a67ec55078726ea98eb3981586983c2d0fa45c9c33531ba09104ec4500ec27",
+    "exam/answers.jsonl": "5734c0dac7542c727c11f415768517146990947515001ce7780748668bf829c7",
+    "dev/questions.jsonl": "c7f95ae778559b22cbf6c6ff797cb09361beb1cdeae386fd42717cb49c956d71",
+    "dev/answers.jsonl": "96341c3601ae7689179346020c604906525fd1dca185ff9fc41cdf3e87b5a580"
+  }
+}
