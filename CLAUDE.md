@@ -91,9 +91,15 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
 - Pruebas en Windows (Python 3.14.7): 21 de 21 en verde.
 - Repo git local en `main`, sin remoto.
-- Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md).
+- Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md) y
+  [ADR 0008](docs/adr/0008-especificacion-del-banco.md).
+- DuckDB 2.0.1 instalado en `.venv`: primera dependencia del proyecto.
+- Cálculo en SQL hecho y sellado fuera del repo; su SHA-256 está en el log de la tarea 04.
+  No se abre ni se comenta en el repo hasta que Antigravity entregue el suyo.
+- Carril de Antigravity preparado en el disco: `AGENTS.md` y `.agents/`, copiados de
+  `claude-biblioteca` y fuera de git. Todavía no se ha corrido en este proyecto.
 
 ## Siguiente paso
-Meta 1. Claude trae desde el chat la lista de cuentas, las plantillas de preguntas y el
-formato de respuesta. Cuando SOKA los apruebe, llega la tarea que construye el banco, con
-qué parte va por el carril de Antigravity.
+Meta 1. Tarea 06, para el carril de Antigravity: el generador de preguntas, el cálculo en
+Python, el comparador y sus pruebas. Llega en `docs/tareas/` cuando Claude revise la tarea 05
+y SOKA apruebe la 06.

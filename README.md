@@ -8,7 +8,8 @@ evaluation benchmark. First use case: analysing financial statements from Brazil
 
 ## Data
 
-Requires Python 3.11+. The scripts use only the standard library.
+Requires Python 3.11+. `scripts/data.py` uses only the standard library; building the
+benchmark also needs DuckDB (`pip install duckdb==2.0.1`).
 
 ```
 python scripts/data.py plan                 # ask the servers, write nothing

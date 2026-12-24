@@ -13,6 +13,9 @@ datos congelados, sin las empresas que excluye el [ADR 0004](0004-excluir-empres
   patrimonio. En las otras 14, bancos o sus holdings, es "Provisões" (9) o "Passivos Financeiros ao
   Custo Amortizado" (5).
 
+Las cifras de la SEC cuentan valores consolidados (sin `segments` ni `coreg`), en USD y a la
+fecha de cierre. El [ADR 0008](0008-especificacion-del-banco.md) define cuándo un dato no está.
+
 ## Decisión
 - **E1. Tipos de pregunta.** Cuatro: dato directo, cálculo, comparación entre empresas de
   una misma fuente y sin respuesta posible. No se pregunta por ingresos en la SEC.
