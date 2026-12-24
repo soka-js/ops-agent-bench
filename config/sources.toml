@@ -1,0 +1,100 @@
+# Everything that is specific to a source lives here, not in the code.
+# Adding a country = adding a [sources.<name>] block.
+
+# ---------------------------------------------------------------- CVM (Brazil)
+# Page:    https://dados.cvm.gov.br/dataset/cia_aberta-doc-dfp  (ODbL, updated weekly)
+# Columns, encoding and domains: measured on the 2024 and 2025 ZIPs on 2026-12-23.
+[sources.cvm]
+encoding = "latin-1"
+delimiter = ";"
+requires_contact = false
+
+[[sources.cvm.files]]
+id = "cvm-dfp-2024"
+period = "2024"
+url = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2024.zip"
+
+[[sources.cvm.files]]
+id = "cvm-dfp-2025"
+period = "2025"
+url = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2025.zip"
+
+# Index of filings: one row per version received.
+[[sources.cvm.tables]]
+members = ["dfp_cia_aberta_{period}.csv"]
+columns = ["CNPJ_CIA", "DT_REFER", "VERSAO", "DENOM_CIA", "CD_CVM", "CATEG_DOC", "ID_DOC", "DT_RECEB", "LINK_DOC"]
+key = ["ID_DOC"]
+entity = ["CNPJ_CIA", "DT_REFER"]
+
+# Balance sheet: BPA (assets) and BPP (liabilities + equity).
+[[sources.cvm.tables]]
+members = [
+  "dfp_cia_aberta_BPA_con_{period}.csv", "dfp_cia_aberta_BPA_ind_{period}.csv",
+  "dfp_cia_aberta_BPP_con_{period}.csv", "dfp_cia_aberta_BPP_ind_{period}.csv",
+]
+columns = ["CNPJ_CIA", "DT_REFER", "VERSAO", "DENOM_CIA", "CD_CVM", "GRUPO_DFP", "MOEDA", "ESCALA_MOEDA", "ORDEM_EXERC", "DT_FIM_EXERC", "CD_CONTA", "DS_CONTA", "VL_CONTA", "ST_CONTA_FIXA"]
+key = ["CNPJ_CIA", "DT_REFER", "VERSAO", "ORDEM_EXERC", "DT_FIM_EXERC", "CD_CONTA"]
+entity = ["CNPJ_CIA", "DT_REFER"]
+numeric = ["VL_CONTA"]
+# latin-1 can decode any byte, so a wrong encoding never raises. The accents in
+# ORDEM_EXERC are what catches it.
+domain = { ORDEM_EXERC = ["ÚLTIMO", "PENÚLTIMO"], ESCALA_MOEDA = ["MIL", "UNIDADE"], MOEDA = ["REAL"] }
+
+# Income statement (DRE) and cash flow (DFC, direct MD / indirect MI).
+[[sources.cvm.tables]]
+members = [
+  "dfp_cia_aberta_DRE_con_{period}.csv", "dfp_cia_aberta_DRE_ind_{period}.csv",
+  "dfp_cia_aberta_DFC_MD_con_{period}.csv", "dfp_cia_aberta_DFC_MD_ind_{period}.csv",
+  "dfp_cia_aberta_DFC_MI_con_{period}.csv", "dfp_cia_aberta_DFC_MI_ind_{period}.csv",
+]
+columns = ["CNPJ_CIA", "DT_REFER", "VERSAO", "DENOM_CIA", "CD_CVM", "GRUPO_DFP", "MOEDA", "ESCALA_MOEDA", "ORDEM_EXERC", "DT_INI_EXERC", "DT_FIM_EXERC", "CD_CONTA", "DS_CONTA", "VL_CONTA", "ST_CONTA_FIXA"]
+key = ["CNPJ_CIA", "DT_REFER", "VERSAO", "ORDEM_EXERC", "DT_INI_EXERC", "DT_FIM_EXERC", "CD_CONTA"]
+entity = ["CNPJ_CIA", "DT_REFER"]
+numeric = ["VL_CONTA"]
+domain = { ORDEM_EXERC = ["ÚLTIMO", "PENÚLTIMO"], ESCALA_MOEDA = ["MIL", "UNIDADE"], MOEDA = ["REAL"] }
+
+# ---------------------------------------------------------------- SEC (USA)
+# Page:   https://www.sec.gov/dera/data/financial-statement-data-sets
+# Schema: https://www.sec.gov/files/financial-statement-data-sets.pdf
+# Access: https://www.sec.gov/os/accessing-edgar-data (User-Agent with contact, max 10 req/s)
+# Keys and columns come from the PDF; checked against the 2026q1 ZIP on 2026-12-23.
+[sources.sec]
+encoding = "utf-8"
+delimiter = "\t"
+# The PDF does not mention quotes, but the files use them around text that contains
+# a tab or a quote (ADR 0006, measured on 2026q1).
+quoted = true
+requires_contact = true
+
+[[sources.sec.files]]
+id = "sec-fsds-2026q1"
+period = "2026q1"
+url = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/2026q1.zip"
+
+[[sources.sec.tables]]
+members = ["sub.txt"]
+columns = ["adsh", "cik", "name", "sic", "form", "period", "fy", "fp", "filed", "accepted", "prevrpt", "detail", "nciks"]
+key = ["adsh"]
+entity = ["adsh"]
+count = ["form"]
+
+[[sources.sec.tables]]
+members = ["num.txt"]
+columns = ["adsh", "tag", "version", "ddate", "qtrs", "uom", "segments", "coreg", "value", "footnote"]
+key = ["adsh", "tag", "version", "ddate", "qtrs", "uom", "segments", "coreg"]
+entity = ["adsh"]
+numeric = ["value"]
+nullable = ["value"]
+
+[[sources.sec.tables]]
+members = ["tag.txt"]
+columns = ["tag", "version", "custom", "abstract", "datatype", "iord", "crdr", "tlabel", "doc"]
+key = ["tag", "version"]
+entity = ["tag", "version"]
+
+[[sources.sec.tables]]
+members = ["pre.txt"]
+columns = ["adsh", "report", "line", "stmt", "inpth", "rfile", "tag", "version", "plabel", "negating"]
+key = ["adsh", "report", "line"]
+entity = ["adsh"]
+count = ["stmt"]

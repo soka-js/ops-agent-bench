@@ -1,0 +1,13 @@
+# Decisiones
+
+SOKA aprobó D1 a D5 el 2026-12-23. Una decisión nueva entra como `pendiente` hasta
+que él responda.
+
+| # | Decisión | Estado |
+|---|---|---|
+| [D1](0001-congelar-datos-por-sha256.md) | Congelar los datos por SHA-256 en `data/manifest.json`; los ZIP no van a git | aprobada 2026-12-23 |
+| [D2](0002-fuentes-en-sources-toml.md) | Lo específico de cada fuente va en `config/sources.toml` | aprobada 2026-12-23 |
+| [D3](0003-alcance-inicial.md) | Alcance inicial: CVM 2024 y 2025 + SEC 2026q1 | aprobada 2026-12-23 |
+| [D4](0004-excluir-empresas-con-filas-repetidas.md) | Excluir del banco de pruebas a las empresas con filas repetidas | aprobada 2026-12-23 |
+| [D5](0005-codigo-y-readme-en-ingles.md) | Código y README en inglés | aprobada 2026-12-23 |
+| [D6](0006-lineas-malformadas-sec.md) | Regla A/B/C para las líneas malformadas de la SEC | aprobada 2026-12-23 |

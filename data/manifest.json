@@ -1,0 +1,660 @@
+{
+  "cvm-dfp-2024": {
+    "url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2024.zip",
+    "path": "data/raw/cvm/dfp_cia_aberta_2024.0b0182b1.zip",
+    "bytes": 13397577,
+    "sha256": "0b0182b18d7580c4e009f6d30b361db10ce410c9b9028cedd3a48c3db2df2b73",
+    "last_modified": "Sun, 20 Dec 2026 10:26:05 GMT",
+    "downloaded_utc": "2026-12-23T23:00:37+00:00",
+    "tables": {
+      "dfp_cia_aberta_2024.csv": {
+        "rows": 873,
+        "columns": 9
+      },
+      "dfp_cia_aberta_BPA_con_2024.csv": {
+        "rows": 62680,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 31340,
+            "ÚLTIMO": 31340
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 61666,
+            "UNIDADE": 1014
+          },
+          "MOEDA": {
+            "REAL": 62680
+          }
+        },
+        "repeated_keys": {
+          "keys": 256,
+          "identical_rows": 256,
+          "conflicting_rows": 0,
+          "extra_rows": 256,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPA_ind_2024.csv": {
+        "rows": 94515,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 47352,
+            "PENÚLTIMO": 47163
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 91741,
+            "UNIDADE": 2774
+          },
+          "MOEDA": {
+            "REAL": 94515
+          }
+        },
+        "repeated_keys": {
+          "keys": 567,
+          "identical_rows": 563,
+          "conflicting_rows": 4,
+          "extra_rows": 734,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31",
+            "47.155.252/0001-53 | 2024-12-31",
+            "47.815.827/0001-17 | 2024-12-31",
+            "55.231.969/0001-65 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPP_con_2024.csv": {
+        "rows": 107116,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 53558,
+            "ÚLTIMO": 53558
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 105280,
+            "UNIDADE": 1836
+          },
+          "MOEDA": {
+            "REAL": 107116
+          }
+        },
+        "repeated_keys": {
+          "keys": 456,
+          "identical_rows": 456,
+          "conflicting_rows": 0,
+          "extra_rows": 456,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPP_ind_2024.csv": {
+        "rows": 159522,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 79920,
+            "PENÚLTIMO": 79602
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 154604,
+            "UNIDADE": 4918
+          },
+          "MOEDA": {
+            "REAL": 159522
+          }
+        },
+        "repeated_keys": {
+          "keys": 992,
+          "identical_rows": 986,
+          "conflicting_rows": 6,
+          "extra_rows": 1312,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31",
+            "47.155.252/0001-53 | 2024-12-31",
+            "47.815.827/0001-17 | 2024-12-31",
+            "55.231.969/0001-65 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DRE_con_2024.csv": {
+        "rows": 32776,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 16388,
+            "ÚLTIMO": 16388
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 32226,
+            "UNIDADE": 550
+          },
+          "MOEDA": {
+            "REAL": 32776
+          }
+        },
+        "repeated_keys": {
+          "keys": 128,
+          "identical_rows": 128,
+          "conflicting_rows": 0,
+          "extra_rows": 128,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DRE_ind_2024.csv": {
+        "rows": 46294,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 23189,
+            "PENÚLTIMO": 23105
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 44914,
+            "UNIDADE": 1380
+          },
+          "MOEDA": {
+            "REAL": 46294
+          }
+        },
+        "repeated_keys": {
+          "keys": 252,
+          "identical_rows": 252,
+          "conflicting_rows": 0,
+          "extra_rows": 338,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31",
+            "47.155.252/0001-53 | 2024-12-31",
+            "47.815.827/0001-17 | 2024-12-31",
+            "55.231.969/0001-65 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MD_con_2024.csv": {
+        "rows": 656,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 328,
+            "ÚLTIMO": 328
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 628,
+            "UNIDADE": 28
+          },
+          "MOEDA": {
+            "REAL": 656
+          }
+        }
+      },
+      "dfp_cia_aberta_DFC_MD_ind_2024.csv": {
+        "rows": 856,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 428,
+            "ÚLTIMO": 428
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 772,
+            "UNIDADE": 84
+          },
+          "MOEDA": {
+            "REAL": 856
+          }
+        }
+      },
+      "dfp_cia_aberta_DFC_MI_con_2024.csv": {
+        "rows": 50674,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 25337,
+            "ÚLTIMO": 25337
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 50102,
+            "UNIDADE": 572
+          },
+          "MOEDA": {
+            "REAL": 50674
+          }
+        },
+        "repeated_keys": {
+          "keys": 230,
+          "identical_rows": 230,
+          "conflicting_rows": 0,
+          "extra_rows": 230,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MI_ind_2024.csv": {
+        "rows": 68557,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 34331,
+            "PENÚLTIMO": 34226
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 67523,
+            "UNIDADE": 1034
+          },
+          "MOEDA": {
+            "REAL": 68557
+          }
+        },
+        "repeated_keys": {
+          "keys": 419,
+          "identical_rows": 412,
+          "conflicting_rows": 7,
+          "extra_rows": 516,
+          "entities": [
+            "10.158.356/0001-01 | 2024-12-31",
+            "17.765.891/0001-70 | 2024-12-31",
+            "47.155.252/0001-53 | 2024-12-31",
+            "47.815.827/0001-17 | 2024-12-31",
+            "55.231.969/0001-65 | 2024-12-31"
+          ]
+        }
+      }
+    }
+  },
+  "cvm-dfp-2025": {
+    "url": "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/dfp_cia_aberta_2025.zip",
+    "path": "data/raw/cvm/dfp_cia_aberta_2025.fd3336ca.zip",
+    "bytes": 12960668,
+    "sha256": "fd3336caa10657aa00ec32508ca1c87e662aef297f4c68c442abb1337d188a8c",
+    "last_modified": "Sun, 20 Dec 2026 10:20:38 GMT",
+    "downloaded_utc": "2026-12-23T23:00:41+00:00",
+    "tables": {
+      "dfp_cia_aberta_2025.csv": {
+        "rows": 766,
+        "columns": 9
+      },
+      "dfp_cia_aberta_BPA_con_2025.csv": {
+        "rows": 60734,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 30367,
+            "ÚLTIMO": 30367
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 59476,
+            "UNIDADE": 1258
+          },
+          "MOEDA": {
+            "REAL": 60734
+          }
+        },
+        "repeated_keys": {
+          "keys": 656,
+          "identical_rows": 656,
+          "conflicting_rows": 0,
+          "extra_rows": 934,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPA_ind_2025.csv": {
+        "rows": 90601,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 45420,
+            "PENÚLTIMO": 45181
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 87921,
+            "UNIDADE": 2680
+          },
+          "MOEDA": {
+            "REAL": 90601
+          }
+        },
+        "repeated_keys": {
+          "keys": 642,
+          "identical_rows": 642,
+          "conflicting_rows": 0,
+          "extra_rows": 912,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPP_con_2025.csv": {
+        "rows": 103780,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 51890,
+            "ÚLTIMO": 51890
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 101522,
+            "UNIDADE": 2258
+          },
+          "MOEDA": {
+            "REAL": 103780
+          }
+        },
+        "repeated_keys": {
+          "keys": 1046,
+          "identical_rows": 1038,
+          "conflicting_rows": 8,
+          "extra_rows": 1512,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_BPP_ind_2025.csv": {
+        "rows": 152906,
+        "columns": 14,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 76661,
+            "PENÚLTIMO": 76245
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 148162,
+            "UNIDADE": 4744
+          },
+          "MOEDA": {
+            "REAL": 152906
+          }
+        },
+        "repeated_keys": {
+          "keys": 1034,
+          "identical_rows": 1026,
+          "conflicting_rows": 8,
+          "extra_rows": 1496,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DRE_con_2025.csv": {
+        "rows": 31602,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 15801,
+            "ÚLTIMO": 15801
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 30932,
+            "UNIDADE": 670
+          },
+          "MOEDA": {
+            "REAL": 31602
+          }
+        },
+        "repeated_keys": {
+          "keys": 356,
+          "identical_rows": 356,
+          "conflicting_rows": 0,
+          "extra_rows": 488,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DRE_ind_2025.csv": {
+        "rows": 44255,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 22194,
+            "PENÚLTIMO": 22061
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 42917,
+            "UNIDADE": 1338
+          },
+          "MOEDA": {
+            "REAL": 44255
+          }
+        },
+        "repeated_keys": {
+          "keys": 338,
+          "identical_rows": 335,
+          "conflicting_rows": 3,
+          "extra_rows": 462,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "20.961.867/0001-10 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MD_con_2025.csv": {
+        "rows": 572,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 286,
+            "ÚLTIMO": 286
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 530,
+            "UNIDADE": 42
+          },
+          "MOEDA": {
+            "REAL": 572
+          }
+        },
+        "repeated_keys": {
+          "keys": 18,
+          "identical_rows": 15,
+          "conflicting_rows": 3,
+          "extra_rows": 36,
+          "entities": [
+            "20.961.867/0001-10 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MD_ind_2025.csv": {
+        "rows": 814,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 407,
+            "ÚLTIMO": 407
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 730,
+            "UNIDADE": 84
+          },
+          "MOEDA": {
+            "REAL": 814
+          }
+        },
+        "repeated_keys": {
+          "keys": 14,
+          "identical_rows": 12,
+          "conflicting_rows": 2,
+          "extra_rows": 28,
+          "entities": [
+            "20.961.867/0001-10 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MI_con_2025.csv": {
+        "rows": 49410,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "PENÚLTIMO": 24705,
+            "ÚLTIMO": 24705
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 48760,
+            "UNIDADE": 650
+          },
+          "MOEDA": {
+            "REAL": 49410
+          }
+        },
+        "repeated_keys": {
+          "keys": 448,
+          "identical_rows": 446,
+          "conflicting_rows": 2,
+          "extra_rows": 566,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      },
+      "dfp_cia_aberta_DFC_MI_ind_2025.csv": {
+        "rows": 66483,
+        "columns": 15,
+        "counts": {
+          "ORDEM_EXERC": {
+            "ÚLTIMO": 33322,
+            "PENÚLTIMO": 33161
+          },
+          "ESCALA_MOEDA": {
+            "MIL": 65407,
+            "UNIDADE": 1076
+          },
+          "MOEDA": {
+            "REAL": 66483
+          }
+        },
+        "repeated_keys": {
+          "keys": 454,
+          "identical_rows": 454,
+          "conflicting_rows": 0,
+          "extra_rows": 578,
+          "entities": [
+            "00.350.763/0001-62 | 2025-12-31",
+            "02.171.304/0001-47 | 2025-12-31",
+            "42.276.907/0001-28 | 2025-12-31",
+            "59.588.111/0001-03 | 2025-12-31"
+          ]
+        }
+      }
+    }
+  },
+  "sec-fsds-2026q1": {
+    "url": "https://www.sec.gov/files/dera/data/financial-statement-data-sets/2026q1.zip",
+    "path": "data/raw/sec/2026q1.d18c01c6.zip",
+    "bytes": 85259424,
+    "sha256": "d18c01c615da8f5cd46273b0dacaeee5b1163f4089171da0f84153a5f3c362f6",
+    "last_modified": "Mon, 13 Apr 2026 13:07:34 GMT",
+    "downloaded_utc": "2026-12-23T23:59:53+00:00",
+    "tables": {
+      "sub.txt": {
+        "rows": 6169,
+        "columns": 36,
+        "quoted_lines": 0,
+        "counts": {
+          "form": {
+            "10-K": 4262,
+            "10-Q": 972,
+            "20-F": 372,
+            "40-F": 112,
+            "6-K": 71,
+            "S-1": 70,
+            "S-1/A": 59,
+            "10-K/A": 47,
+            "F-1": 34,
+            "S-4/A": 32,
+            "10-Q/A": 30,
+            "POS AM": 20,
+            "11-K": 19,
+            "F-1/A": 15,
+            "S-4": 14,
+            "8-K": 10,
+            "10-KT": 8,
+            "20-F/A": 8,
+            "6-K/A": 6,
+            "F-4": 3,
+            "F-4/A": 2,
+            "S-3": 2,
+            "40-F/A": 1
+          }
+        }
+      },
+      "num.txt": {
+        "rows": 3690955,
+        "columns": 10,
+        "quoted_lines": 533,
+        "repeated_keys": {
+          "keys": 17,
+          "identical_rows": 1,
+          "conflicting_rows": 16,
+          "extra_rows": 17,
+          "entities": [
+            "0001918712-26-000018"
+          ]
+        }
+      },
+      "tag.txt": {
+        "rows": 91794,
+        "columns": 9,
+        "quoted_lines": 131
+      },
+      "pre.txt": {
+        "rows": 733134,
+        "columns": 10,
+        "quoted_lines": 299,
+        "counts": {
+          "stmt": {
+            "CF": 230586,
+            "BS": 225435,
+            "IS": 132977,
+            "EQ": 96185,
+            "CI": 21150,
+            "UN": 20946,
+            "SI": 4651,
+            "": 1204
+          }
+        }
+      }
+    }
+  }
+}
