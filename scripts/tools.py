@@ -106,15 +106,18 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_values",
         "description": (
-            "Return all reported rows for a specific company and exact account identifier, together "
-            "with total (number of matching rows) and truncated (true when total exceeds 50). "
-            "Each SEC row contains: filing_id (SEC accession number adsh); version (taxonomy or "
-            "extension version such as 'us-gaap/2025'); period (fact end date ddate formatted as "
-            "YYYY-MM-DD); quarters (duration in quarters as text: '0' for point-in-time facts or "
-            "'1' to '4' for period flows); unit (unit of measure uom such as 'USD', 'EUR', 'shares', "
-            "or 'pure'); segments (XBRL segment dimension string, or empty string when none); "
-            "coreg (co-registrant name, or empty string for the primary registrant); and value "
-            "(reported value as raw text, or empty string). "
+            "Return reported rows for a specific company and exact account identifier, up to 50 rows "
+            "per call, together with total (total number of matching rows) and truncated (true when "
+            "more rows remain after the returned rows). "
+            "An optional offset (integer >= 0, default 0) skips that many rows in the same order "
+            "before returning up to 50 rows. "
+            "Each SEC row contains: filing_id (SEC accession number adsh); version (taxonomy version "
+            "such as 'us-gaap/2025' or 'ifrs/2025', or a filing accession number); period (fact end "
+            "date ddate in YYYY-MM-DD format); quarters (number of quarters covered by the value as "
+            "text; '0' represents a point-in-time date); unit (unit of measure uom such as 'USD', "
+            "'EUR', 'shares', or 'pure'); segments (XBRL segment dimension string, or empty string); "
+            "coreg (co-registrant name, or empty string); and value (reported value as raw text, or "
+            "empty string). "
             "Each CVM row contains: source_id (CVM archive identifier, 'cvm-dfp-2024' or "
             "'cvm-dfp-2025'); statement ('BPA', 'BPP', 'DRE', 'DFC_MD', or 'DFC_MI'); scope "
             "('con' for consolidated or 'ind' for individual); label (account description DS_CONTA "
@@ -124,7 +127,7 @@ TOOLS: list[dict[str, Any]] = [
             "YYYY-MM-DD format, empty string for 'BPA' and 'BPP'); period_end (period end date "
             "DT_FIM_EXERC in YYYY-MM-DD format); scale (monetary scale ESCALA_MOEDA: 'MIL' for "
             "thousands or 'UNIDADE' for single units); currency (monetary currency MOEDA, 'REAL'); "
-            "and value (reported numeric text in the unit indicated by scale)."
+            "and value (reported value as raw text)."
         ),
         "input_schema": {
             "type": "object",
@@ -141,6 +144,11 @@ TOOLS: list[dict[str, Any]] = [
                 "account": {
                     "type": "string",
                     "description": "Exact account identifier: tag name for SEC or account code for CVM.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional non-negative integer number of rows to skip before returning up to 50 rows (default 0).",
                 },
             },
             "required": ["source", "company_id", "account"],
@@ -221,6 +229,16 @@ def _validate_source(source: str) -> str:
     if source not in VALID_SOURCES:
         raise ToolError(f"invalid source {source!r}; expected 'sec' or 'cvm'")
     return source
+
+
+def _extract_offset(arguments: Any) -> tuple[Any, int]:
+    if not isinstance(arguments, dict) or "offset" not in arguments:
+        return arguments, 0
+    raw = arguments["offset"]
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ToolError("argument 'offset' must be an integer >= 0")
+    remaining = {key: val for key, val in arguments.items() if key != "offset"}
+    return remaining, raw
 
 
 def _parse_number_node(node: ast.Constant, expression: str) -> Decimal:
@@ -556,7 +574,7 @@ class Toolbox:
         }
 
     def _get_sec_values(
-        self, company_id: str, account: str
+        self, company_id: str, account: str, offset: int
     ) -> tuple[int, list[dict[str, str]]]:
         total = self._con.execute(
             """
@@ -567,6 +585,8 @@ class Toolbox:
             """,
             [company_id, account],
         ).fetchone()[0]
+        if offset >= total:
+            return total, []
         rows = self._con.execute(
             """
             SELECT n.adsh, n.version, n.ddate, n.qtrs, n.uom, n.segments, n.coreg, n.value
@@ -574,9 +594,9 @@ class Toolbox:
             JOIN sec_sub s ON n.adsh = s.adsh
             WHERE s.cik = ? AND n.tag = ?
             ORDER BY n.adsh, n.version, n.ddate, n.qtrs, n.uom, n.segments, n.coreg, n.value
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            [company_id, account, MAX_RESULTS],
+            [company_id, account, MAX_RESULTS, offset],
         ).fetchall()
         values = [
             {
@@ -594,7 +614,7 @@ class Toolbox:
         return total, values
 
     def _get_cvm_values(
-        self, company_id: str, account: str
+        self, company_id: str, account: str, offset: int
     ) -> tuple[int, list[dict[str, str]]]:
         total = self._con.execute(
             """
@@ -604,6 +624,8 @@ class Toolbox:
             """,
             [company_id, account],
         ).fetchone()[0]
+        if offset >= total:
+            return total, []
         rows = self._con.execute(
             """
             SELECT source_id, statement, scope, DS_CONTA, DT_REFER, ORDEM_EXERC,
@@ -612,9 +634,9 @@ class Toolbox:
             WHERE CNPJ_CIA = ? AND CD_CONTA = ?
             ORDER BY source_id, statement, scope, DT_REFER, ORDEM_EXERC,
                      DT_INI_EXERC, DT_FIM_EXERC, ESCALA_MOEDA, MOEDA, DS_CONTA, VL_CONTA
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            [company_id, account, MAX_RESULTS],
+            [company_id, account, MAX_RESULTS, offset],
         ).fetchall()
         values = [
             {
@@ -635,16 +657,17 @@ class Toolbox:
         return total, values
 
     def _get_values(self, arguments: Any) -> dict[str, Any]:
-        args = _validate_args(arguments, ("source", "company_id", "account"))
+        remaining, offset = _extract_offset(arguments)
+        args = _validate_args(remaining, ("source", "company_id", "account"))
         source = _validate_source(args["source"])
         if source == "sec":
-            total, values = self._get_sec_values(args["company_id"], args["account"])
+            total, values = self._get_sec_values(args["company_id"], args["account"], offset)
         else:
-            total, values = self._get_cvm_values(args["company_id"], args["account"])
+            total, values = self._get_cvm_values(args["company_id"], args["account"], offset)
         return {
             "values": values,
             "total": total,
-            "truncated": total > MAX_RESULTS,
+            "truncated": (offset + len(values)) < total,
         }
 
     def _calculate(self, arguments: Any) -> dict[str, Any]:

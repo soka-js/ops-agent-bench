@@ -105,6 +105,14 @@ SEC_TAG_HEADER = [
     "tag", "version", "custom", "abstract", "datatype", "iord",
     "crdr", "tlabel", "doc",
 ]
+SEC_PRE_HEADER = [
+    "adsh", "report", "line", "stmt", "inpth", "rfile", "tag",
+    "version", "plabel", "negating",
+]
+CVM_INDEX_HEADER = [
+    "CNPJ_CIA", "DT_REFER", "VERSAO", "DENOM_CIA", "CD_CVM",
+    "CATEG_DOC", "ID_DOC", "DT_RECEB", "LINK_DOC",
+]
 CVM_BS_HEADER = [
     "CNPJ_CIA", "DT_REFER", "VERSAO", "DENOM_CIA", "CD_CVM", "GRUPO_DFP",
     "MOEDA", "ESCALA_MOEDA", "ORDEM_EXERC", "DT_FIM_EXERC", "CD_CONTA",
@@ -152,7 +160,9 @@ def build_synthetic_repo(
     cvm_overrides: dict[tuple[str, str, str], list[str]] | None = None,
     manifest_row_adjust: dict[tuple[str, str], int] | None = None,
     delimiter_cvm: str = ";",
+    delimiter_sec: str = "\t",
     encoding_cvm: str = "latin-1",
+    encoding_sec: str = "utf-8",
     omit_members: set[tuple[str, str]] | None = None,
 ) -> Path:
     """Create a complete synthetic repo with config, frozen ZIPs, and manifest."""
@@ -163,22 +173,48 @@ def build_synthetic_repo(
 
     if sec_sub_lines is None:
         sec_sub_lines = [
-            "\t".join(SEC_SUB_HEADER),
-            "0001-26-000001\t00123\tALPHA CORP\t1000\t10-K\t20251231\t2025\tFY\t20260226\t2026-02-26 10:00:00\t0\t1\t1",
-            "0001-26-000002\t99999\tNULL\t\t8-K\t\t\t\t20260301\t2026-03-01 10:00:00\t0\t1\t1",
+            delimiter_sec.join([*SEC_SUB_HEADER, "countryba"]),
+            delimiter_sec.join([
+                "0001-26-000001", "00123", " ALPHA CORP ", "1000", "10-K",
+                "20251231", "2025", "FY", "20260226", "2026-02-26 10:00:00",
+                "0", "1", "1", "US",
+            ]),
+            delimiter_sec.join([
+                "0001-26-000002", "99999", "NULL", "", "8-K",
+                "", "", "", "20260301", "2026-03-01 10:00:00",
+                "0", "1", "1", "",
+            ]),
         ]
     if sec_num_lines is None:
         sec_num_lines = [
-            "\t".join(SEC_NUM_HEADER),
-            '0001-26-000001\tAssetsCurrent\tus-gaap/2025\t20251231\t0\tUSD\t\t\t1500.50\t"note\twith ""quotes"""',
-            '0001-26-000001\tAssetsCurrent\tus-gaap/2025\t20241231\t0\tUSD\t\t\t\t""',
+            delimiter_sec.join(SEC_NUM_HEADER),
+            delimiter_sec.join([
+                "0001-26-000001", "AssetsCurrent", "us-gaap/2025", "20251231", "0",
+                "USD", "", "", " 1500.5000 ", f'" note{delimiter_sec}with ""quotes"" "',
+            ]),
+            delimiter_sec.join([
+                "0001-26-000001", "AssetsCurrent", "us-gaap/2025", "20241231", "0",
+                "USD", "", "", "", '""',
+            ]),
         ]
     if sec_tag_lines is None:
         sec_tag_lines = [
-            "\t".join(SEC_TAG_HEADER),
-            'AssetsCurrent\tus-gaap/2025\t0\t0\tmonetary\tI\tD\t"Assets, ""Current"""\t"doc\tline"',
-            "CustomTag\t0001-26-000001\t1\t0\tmonetary\tI\tD\t\t",
+            delimiter_sec.join(SEC_TAG_HEADER),
+            delimiter_sec.join([
+                "AssetsCurrent", "us-gaap/2025", "0", "0", "monetary", "I", "D",
+                '" Assets, ""Current"" "', f'"doc{delimiter_sec}line"',
+            ]),
+            delimiter_sec.join([
+                "CustomTag", "0001-26-000001", "1", "0", "monetary", "I", "D", "", "",
+            ]),
         ]
+
+    sec_pre_lines = [
+        delimiter_sec.join(SEC_PRE_HEADER),
+        delimiter_sec.join([
+            "0001-26-000001", "1", "1", "BS", "0", "H", "AssetsCurrent", "us-gaap/2025", "Assets", "0",
+        ]),
+    ]
 
     omit_members = omit_members or set()
     manifest: dict[str, dict] = {}
@@ -189,27 +225,45 @@ def build_synthetic_repo(
         ("sub.txt", sec_sub_lines),
         ("num.txt", sec_num_lines),
         ("tag.txt", sec_tag_lines),
+        ("pre.txt", sec_pre_lines),
     ]:
         if ("sec-fsds-2026q1", member) in omit_members:
             continue
-        sec_members[member] = ("\n".join(lines) + "\n").encode("utf-8")
+        sec_members[member] = ("\n".join(lines) + "\n").encode(encoding_sec)
         delta = (manifest_row_adjust or {}).get(("sec-fsds-2026q1", member), 0)
-        sec_tables[member] = {"rows": len(lines) - 1 + delta, "columns": len(lines[0].split("\t"))}
+        sec_tables[member] = {
+            "rows": len(lines) - 1 + delta,
+            "columns": len(lines[0].split(delimiter_sec)),
+        }
 
     sec_zip = root / "data" / "raw" / "sec" / "2026q1.zip"
     sec_sha = _write_zip(sec_zip, sec_members)
     manifest["sec-fsds-2026q1"] = {
         "path": "data/raw/sec/2026q1.zip",
+        "bytes": sec_zip.stat().st_size,
         "sha256": sec_sha,
         "tables": sec_tables,
     }
 
     cvm_overrides = cvm_overrides or {}
-    for year in ("2024", "2025"):
+    for year_idx, year in enumerate(("2024", "2025"), start=1):
         source_id = f"cvm-dfp-{year}"
         members: dict[str, bytes] = {}
         tables: dict[str, dict] = {}
-        for stmt, scope, has_ini in CVM_STATEMENTS:
+
+        # Include the filing index CSV to verify store.py does not load it into cvm_line
+        idx_member = f"dfp_cia_aberta_{year}.csv"
+        idx_lines = [
+            delimiter_cvm.join(CVM_INDEX_HEADER),
+            delimiter_cvm.join([
+                "01.234.567/0001-89", f"{year}-12-31", "1", ' EMPRESA "AÇÚCAR" S.A. ',
+                "001234", "DFP", f"DOC-{year}", f"{year}-03-31", "https://example.test",
+            ]),
+        ]
+        members[idx_member] = ("\r\n".join(idx_lines) + "\r\n").encode(encoding_cvm)
+        tables[idx_member] = {"rows": 1, "columns": len(CVM_INDEX_HEADER)}
+
+        for stmt_idx, (stmt, scope, has_ini) in enumerate(CVM_STATEMENTS, start=1):
             member = f"dfp_cia_aberta_{stmt}_{scope}_{year}.csv"
             if (source_id, member) in omit_members:
                 continue
@@ -218,17 +272,18 @@ def build_synthetic_repo(
                 lines = override
             else:
                 header = CVM_FLOW_HEADER if has_ini else CVM_BS_HEADER
-                code = {"BPA": "1.01", "BPP": "2.03", "DRE": "3.01", "DFC_MD": "6.01", "DFC_MI": "6.01"}[stmt]
+                code = f"{stmt_idx}.{year_idx}"
                 desc = (
-                    'Patrimônio Líquido "Consolidado"'
+                    f' Patrimônio Líquido "Consolidado" {stmt} {scope} {year} '
                     if stmt == "BPP"
-                    else f"Conta {stmt} {scope} ÚLTIMO"
+                    else f" Conta {stmt} {scope} {year} ÚLTIMO "
                 )
+                val = f"{year_idx}{stmt_idx:02d}0.0000"
                 row = [
                     "01.234.567/0001-89",
                     f"{year}-12-31",
                     "1",
-                    'EMPRESA "AÇÚCAR" S.A.',
+                    ' EMPRESA "AÇÚCAR" S.A. ',
                     "001234",
                     f"DF {scope} - {stmt}",
                     "REAL",
@@ -237,16 +292,20 @@ def build_synthetic_repo(
                 ]
                 if has_ini:
                     row.append(f"{year}-01-01")
-                row.extend([f"{year}-12-31", code, desc, "1000.00", "S"])
+                row.extend([f"{year}-12-31", code, desc, val, "S"])
                 lines = [delimiter_cvm.join(header), delimiter_cvm.join(row)]
             members[member] = ("\r\n".join(lines) + "\r\n").encode(encoding_cvm)
             delta = (manifest_row_adjust or {}).get((source_id, member), 0)
-            tables[member] = {"rows": len(lines) - 1 + delta, "columns": len(lines[0].split(delimiter_cvm))}
+            tables[member] = {
+                "rows": len(lines) - 1 + delta,
+                "columns": len(lines[0].split(delimiter_cvm)),
+            }
 
         cvm_zip = root / "data" / "raw" / "cvm" / f"dfp_cia_aberta_{year}.zip"
         cvm_sha = _write_zip(cvm_zip, members)
         manifest[source_id] = {
             "path": f"data/raw/cvm/dfp_cia_aberta_{year}.zip",
+            "bytes": cvm_zip.stat().st_size,
             "sha256": cvm_sha,
             "tables": tables,
         }
@@ -258,7 +317,7 @@ def build_synthetic_repo(
     return root
 
 
-def test_build_store_creates_all_tables_as_varchar_without_nulls(tmp_path: Path) -> None:
+def test_build_store_preserves_exact_text_schema_and_all_20_cvm_files(tmp_path: Path) -> None:
     root = build_synthetic_repo(tmp_path)
     out = root / "build" / "store.duckdb"
 
@@ -278,49 +337,71 @@ def test_build_store_creates_all_tables_as_varchar_without_nulls(tmp_path: Path)
                 nulls = con.execute(f'SELECT count(*) FROM {table} WHERE "{col[0]}" IS NULL').fetchone()[0]
                 assert nulls == 0, f"Found NULL in {table}.{col[0]}"
 
-        # Exact text preservation: leading zeros, literal "NULL", empty strings
-        sub_rows = con.execute("SELECT adsh, cik, name, period, fy FROM sec_sub ORDER BY adsh").fetchall()
+        # Exact column list preserved in sec_sub (including extra column countryba from sub.txt)
+        sub_cols = [c[0] for c in con.execute("DESCRIBE sec_sub").fetchall()]
+        assert sub_cols == [*SEC_SUB_HEADER, "countryba"]
+
+        # Leading/trailing spaces, leading zeros, literal "NULL", empty strings preserved verbatim
+        sub_rows = con.execute(
+            "SELECT adsh, cik, name, period, fy, countryba FROM sec_sub ORDER BY adsh"
+        ).fetchall()
         assert sub_rows == [
-            ("0001-26-000001", "00123", "ALPHA CORP", "20251231", "2025"),
-            ("0001-26-000002", "99999", "NULL", "", ""),
+            ("0001-26-000001", "00123", " ALPHA CORP ", "20251231", "2025", "US"),
+            ("0001-26-000002", "99999", "NULL", "", "", ""),
         ]
 
-        # SEC quotes: tab inside quotes, escaped double quotes, quoted empty string
+        # SEC quotes + leading/trailing spaces + trailing decimal zeros preserved verbatim
         num_rows = con.execute("SELECT ddate, value, footnote FROM sec_num ORDER BY ddate").fetchall()
         assert num_rows == [
             ("20241231", "", ""),
-            ("20251231", "1500.50", 'note\twith "quotes"'),
+            ("20251231", " 1500.5000 ", ' note\twith "quotes" '),
         ]
 
         tag_rows = con.execute("SELECT tag, tlabel, doc FROM sec_tag ORDER BY tag").fetchall()
         assert tag_rows == [
-            ("AssetsCurrent", 'Assets, "Current"', "doc\tline"),
+            ("AssetsCurrent", ' Assets, "Current" ', "doc\tline"),
             ("CustomTag", "", ""),
         ]
 
-        # CVM: 20 tables x 1 row = 20 rows; DT_INI_EXERC empty on BPA/BPP, populated on DRE/DFC
-        assert con.execute("SELECT count(*) FROM cvm_line").fetchone()[0] == 20
-        bs_ini = con.execute(
-            "SELECT DISTINCT DT_INI_EXERC FROM cvm_line WHERE statement IN ('BPA', 'BPP')"
+        # CVM: exact 20 rows (2 years x 5 statements x 2 scopes), distinguishing every file
+        cvm_rows = con.execute(
+            """
+            SELECT source_id, statement, scope, DENOM_CIA, DT_INI_EXERC, DT_FIM_EXERC,
+                   CD_CONTA, DS_CONTA, VL_CONTA, ORDEM_EXERC
+            FROM cvm_line
+            ORDER BY source_id, statement, scope
+            """
         ).fetchall()
-        assert bs_ini == [("",)]
-        flow_ini = con.execute(
-            "SELECT DISTINCT DT_INI_EXERC FROM cvm_line WHERE statement IN ('DRE', 'DFC_MD', 'DFC_MI') ORDER BY 1"
-        ).fetchall()
-        assert flow_ini == [("2024-01-01",), ("2025-01-01",)]
-
-        # CVM quotes kept as plain text and latin-1 accents preserved
-        cvm_bpp = con.execute(
-            "SELECT DENOM_CIA, DS_CONTA, ORDEM_EXERC FROM cvm_line WHERE statement = 'BPP' AND scope = 'con' AND source_id = 'cvm-dfp-2025'"
-        ).fetchone()
-        assert cvm_bpp == ('EMPRESA "AÇÚCAR" S.A.', 'Patrimônio Líquido "Consolidado"', "ÚLTIMO")
+        assert len(cvm_rows) == 20
+        expected_cvm = []
+        for year_idx, year in enumerate(("2024", "2025"), start=1):
+            for stmt_idx, (stmt, scope, has_ini) in enumerate(CVM_STATEMENTS, start=1):
+                desc = (
+                    f' Patrimônio Líquido "Consolidado" {stmt} {scope} {year} '
+                    if stmt == "BPP"
+                    else f" Conta {stmt} {scope} {year} ÚLTIMO "
+                )
+                expected_cvm.append((
+                    f"cvm-dfp-{year}",
+                    stmt,
+                    scope,
+                    ' EMPRESA "AÇÚCAR" S.A. ',
+                    f"{year}-01-01" if has_ini else "",
+                    f"{year}-12-31",
+                    f"{stmt_idx}.{year_idx}",
+                    desc,
+                    f"{year_idx}{stmt_idx:02d}0.0000",
+                    "ÚLTIMO",
+                ))
+        expected_cvm.sort(key=lambda r: (r[0], r[1], r[2]))
+        assert cvm_rows == expected_cvm
 
 
 def test_cvm_unbalanced_quotes_are_treated_as_plain_text(tmp_path: Path) -> None:
     unbalanced_row = ";".join([
         "01.234.567/0001-89", "2025-12-31", "1", '"UNBALANCED CIA', "001234",
         "DF con - BPA", "REAL", "MIL", "ÚLTIMO", "2025-12-31", "1",
-        'Ativo "Total', "500.00", "S",
+        'Ativo "Total', "500.0000", "S",
     ])
     root = build_synthetic_repo(
         tmp_path,
@@ -331,29 +412,50 @@ def test_cvm_unbalanced_quotes_are_treated_as_plain_text(tmp_path: Path) -> None
 
     with duckdb.connect(str(out), read_only=True) as con:
         row = con.execute(
-            "SELECT DENOM_CIA, DS_CONTA FROM cvm_line WHERE source_id = 'cvm-dfp-2025' AND statement = 'BPA' AND scope = 'con'"
+            "SELECT DENOM_CIA, DS_CONTA, VL_CONTA FROM cvm_line WHERE source_id = 'cvm-dfp-2025' AND statement = 'BPA' AND scope = 'con'"
         ).fetchone()
-        assert row == ('"UNBALANCED CIA', 'Ativo "Total')
+        assert row == ('"UNBALANCED CIA', 'Ativo "Total', "500.0000")
 
 
 def test_wrong_sha256_stops_before_reading_zip(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = build_synthetic_repo(tmp_path)
-    # Replace ZIP with non-ZIP garbage: SHA-256 must fail before opening as ZIP
     sec_zip = root / "data" / "raw" / "sec" / "2026q1.zip"
     sec_zip.write_bytes(b"not a zip at all")
 
     out = root / "build" / "store.duckdb"
     assert store.main(["--out", str(out)], root=root) == 1
-    err = capsys.readouterr().err
-    assert "sha256" in err.lower()
+    assert "sha256" in capsys.readouterr().err.lower()
     assert not out.exists()
     assert not list((root / "build").iterdir()) if (root / "build").exists() else True
 
 
-def test_wrong_cvm_sha256_stops_and_cleans_up(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    "zip_rel,member,old_byte,new_byte",
+    [
+        ("data/raw/sec/2026q1.zip", "num.txt", b"1500.5000", b"1500.5001"),
+        ("data/raw/cvm/dfp_cia_aberta_2024.zip", "dfp_cia_aberta_BPA_con_2024.csv", b"1010.0000", b"1010.0001"),
+        ("data/raw/cvm/dfp_cia_aberta_2025.zip", "dfp_cia_aberta_BPA_con_2025.csv", b"2010.0000", b"2010.0001"),
+    ],
+)
+def test_same_size_altered_valid_zip_still_fails_sha256(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    zip_rel: str,
+    member: str,
+    old_byte: bytes,
+    new_byte: bytes,
+) -> None:
+    """Altering 1 byte inside a valid ZIP without changing file size must still fail SHA-256."""
     root = build_synthetic_repo(tmp_path)
-    cvm_zip = root / "data" / "raw" / "cvm" / "dfp_cia_aberta_2025.zip"
-    cvm_zip.write_bytes(cvm_zip.read_bytes() + b"corrupt")
+    zip_path = root / zip_rel
+    original_size = zip_path.stat().st_size
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        members = {name: zf.read(name) for name in zf.namelist()}
+    assert old_byte in members[member]
+    members[member] = members[member].replace(old_byte, new_byte, 1)
+    _write_zip(zip_path, members)
+    assert zip_path.stat().st_size == original_size
 
     out = root / "build" / "store.duckdb"
     assert store.main(["--out", str(out)], root=root) == 1
@@ -374,6 +476,7 @@ def test_wrong_cvm_sha256_stops_and_cleans_up(tmp_path: Path, capsys: pytest.Cap
         ("cvm-dfp-2024", "dfp_cia_aberta_BPA_con_2024.csv", 1),
         ("cvm-dfp-2024", "dfp_cia_aberta_DRE_ind_2024.csv", -1),
         ("cvm-dfp-2025", "dfp_cia_aberta_DFC_MI_con_2025.csv", 1),
+        ("cvm-dfp-2025", "dfp_cia_aberta_BPP_ind_2025.csv", -1),
     ],
 )
 def test_row_count_mismatch_stops_and_leaves_nothing(
@@ -395,8 +498,6 @@ def test_row_count_mismatch_stops_and_leaves_nothing(
 def test_offsetting_cvm_row_mismatches_still_fail_table_by_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # +1 on BPA_con_2025 and -1 on BPP_con_2025 leaves total unchanged,
-    # so only table-by-table manifest verification catches it.
     root = build_synthetic_repo(
         tmp_path,
         manifest_row_adjust={
@@ -421,6 +522,15 @@ def test_existing_output_file_stops_without_overwriting(
     assert store.main(["--out", str(out)], root=root) == 1
     assert "already exists" in capsys.readouterr().err.lower()
     assert out.read_bytes() == b"sentinel-keep-me"
+
+
+def test_output_outside_build_still_cleans_build_temp_dir(tmp_path: Path) -> None:
+    root = build_synthetic_repo(tmp_path)
+    out = root / "custom_out" / "store.duckdb"
+    assert store.main(["--out", str(out)], root=root) == 0
+    assert out.exists()
+    assert (root / "build").exists()
+    assert list((root / "build").iterdir()) == []
 
 
 def test_broken_sec_quotes_stop_and_clean_temp_files(
@@ -450,14 +560,24 @@ def test_missing_zip_member_stops(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert not out.exists()
 
 
-def test_respects_delimiter_from_sources_toml(tmp_path: Path) -> None:
-    custom_toml = MINIMAL_SOURCES_TOML.replace('delimiter = ";"', 'delimiter = "|"')
-    root = build_synthetic_repo(tmp_path, sources_toml=custom_toml, delimiter_cvm="|")
+def test_respects_delimiter_and_encoding_from_sources_toml(tmp_path: Path) -> None:
+    custom_toml = (
+        MINIMAL_SOURCES_TOML
+        .replace('delimiter = ";"', 'delimiter = "|"')
+        .replace('delimiter = "\\t"', 'delimiter = ","')
+    )
+    root = build_synthetic_repo(
+        tmp_path,
+        sources_toml=custom_toml,
+        delimiter_cvm="|",
+        delimiter_sec=",",
+    )
     out = root / "build" / "store.duckdb"
 
     assert store.main(["--out", str(out)], root=root) == 0
     with duckdb.connect(str(out), read_only=True) as con:
         assert con.execute("SELECT count(*) FROM cvm_line").fetchone()[0] == 20
+        assert con.execute("SELECT count(*) FROM sec_sub").fetchone()[0] == 2
 
 
 def test_missing_required_column_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -473,23 +593,42 @@ def test_missing_required_column_fails(tmp_path: Path, capsys: pytest.CaptureFix
     assert not out.exists()
 
 
+@pytest.mark.parametrize("stmt,header,base_row", [
+    (
+        "BPA",
+        CVM_BS_HEADER,
+        [
+            "01.234.567/0001-89", "2025-12-31", "1", "EMPRESA SA", "001234",
+            "DF con - BPA", "REAL", "MIL", "ÚLTIMO", "2025-12-31", "1",
+            "Ativo Total", "500.00", "S",
+        ],
+    ),
+    (
+        "DRE",
+        CVM_FLOW_HEADER,
+        [
+            "01.234.567/0001-89", "2025-12-31", "1", "EMPRESA SA", "001234",
+            "DF con - DRE", "REAL", "MIL", "ÚLTIMO", "2025-01-01", "2025-12-31",
+            "3.01", "Receita", "500.00", "S",
+        ],
+    ),
+])
 def test_extra_unknown_cvm_column_stops_with_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stmt: str,
+    header: list[str],
+    base_row: list[str],
 ) -> None:
-    extra_header = ";".join([*CVM_BS_HEADER, "EXTRA_COL"])
-    extra_row = ";".join([
-        "01.234.567/0001-89", "2025-12-31", "1", "EMPRESA SA", "001234",
-        "DF con - BPA", "REAL", "MIL", "ÚLTIMO", "2025-12-31", "1",
-        "Ativo Total", "500.00", "S", "unexpected_value",
-    ])
+    extra_header = ";".join([*header, "EXTRA_COL"])
+    extra_row = ";".join([*base_row, "unexpected_value"])
     root = build_synthetic_repo(
         tmp_path,
-        cvm_overrides={("cvm-dfp-2025", "BPA", "con"): [extra_header, extra_row]},
+        cvm_overrides={("cvm-dfp-2025", stmt, "con"): [extra_header, extra_row]},
     )
     out = root / "build" / "store.duckdb"
 
     assert store.main(["--out", str(out)], root=root) == 1
-    err = capsys.readouterr().err
-    assert "EXTRA_COL" in err
+    assert "EXTRA_COL" in capsys.readouterr().err
     assert not out.exists()
     assert not list((root / "build").iterdir()) if (root / "build").exists() else True
