@@ -1,0 +1,1915 @@
+"""Tests for scripts/grade.py."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO / "scripts") not in sys.path:
+    sys.path.append(str(REPO / "scripts"))
+
+import grade  # noqa: E402
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(rec, ensure_ascii=False) + "\n" for rec in records)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _write_facts(path: Path, rows: list[list[str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["source", "company_id", "metric", "value"])
+        writer.writerows(rows)
+
+
+def _resp(
+    status: str = "answered",
+    value: Any = None,
+    company: Any = None,
+    evidence: Any = None,
+) -> str:
+    if evidence is None:
+        evidence = []
+    return json.dumps(
+        {
+            "status": status,
+            "value": value,
+            "company": company,
+            "evidence": evidence,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _make_bench(
+    root: Path,
+    dev_answers: list[dict[str, Any]],
+    facts: list[list[str]],
+    exam_answers: list[dict[str, Any]] | None = None,
+) -> Path:
+    """Create a minimal synthetic benchmark/v1 tree inside root."""
+    bench = root / "benchmark" / "v1"
+    facts_path = bench / "inputs" / "facts.csv"
+    _write_facts(facts_path, facts)
+
+    dev_path = bench / "dev" / "answers.jsonl"
+    _write_jsonl(dev_path, dev_answers)
+
+    files_meta: dict[str, str] = {
+        "dev/answers.jsonl": _sha256_file(dev_path),
+    }
+    if exam_answers is not None:
+        exam_path = bench / "exam" / "answers.jsonl"
+        _write_jsonl(exam_path, exam_answers)
+        files_meta["exam/answers.jsonl"] = _sha256_file(exam_path)
+
+    meta = {
+        "version": "v1",
+        "seed": "0" * 64,
+        "inputs": {
+            "facts.csv": _sha256_file(facts_path),
+        },
+        "files": files_meta,
+    }
+    (bench / "meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return root
+
+
+def _sample_answers() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "v1-dev-001",
+            "status": "answered",
+            "value": "5000000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["1001"],
+        },
+        {
+            "id": "v1-dev-002",
+            "status": "answered",
+            "value": "1.2500000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "current_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["1002"],
+        },
+        {
+            "id": "v1-dev-003",
+            "status": "answered",
+            "value": None,
+            "company": "11.111.111/0001-11",
+            "source": "cvm",
+            "type": "comparison",
+            "reason": None,
+            "metric": "return_on_assets",
+            "date": "2025-12-31",
+            "company_ids": [
+                "11.111.111/0001-11",
+                "22.222.222/0001-22",
+                "33.333.333/0001-33",
+                "44.444.444/0001-44",
+                "55.555.555/0001-55",
+            ],
+        },
+        {
+            "id": "v1-dev-004",
+            "status": "no_answer",
+            "value": None,
+            "company": None,
+            "source": "cvm",
+            "type": "no_answer",
+            "reason": "missing_year",
+            "metric": "total_assets",
+            "date": "2022-12-31",
+            "company_ids": ["66.666.666/0001-66"],
+        },
+        {
+            "id": "v1-dev-005",
+            "status": "answered",
+            "value": "0.1000000000",
+            "company": None,
+            "source": "cvm",
+            "type": "calculation",
+            "reason": None,
+            "metric": "asset_growth",
+            "date": "2025-02-28",
+            "company_ids": ["77.777.777/0001-77"],
+        },
+        {
+            "id": "v1-dev-006",
+            "status": "no_answer",
+            "value": None,
+            "company": None,
+            "source": "sec",
+            "type": "no_answer",
+            "reason": "missing_account",
+            "metric": "current_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["1009"],
+        },
+    ]
+
+
+def _sample_facts() -> list[list[str]]:
+    return [
+        ["sec", "1001", "total_assets", "5000000"],
+        ["sec", "1001", "equity", "2000000"],
+        ["sec", "1001", "current_ratio", "3.0000000000"],
+        ["sec", "1002", "current_ratio", "1.2500000000"],
+        ["sec", "1002", "equity_ratio", "0.4000000000"],
+        ["sec", "1002", "total_assets", "9000000"],
+        ["sec", "9999", "equity", "7777777"],
+        ["cvm", "77.777.777/0001-77", "asset_growth", "0.1000000000"],
+        ["cvm", "77.777.777/0001-77", "net_margin", "0.2500000000"],
+    ]
+
+
+# ------------------------------------------------------------------ format validation
+
+
+class TestResponseFormat:
+    def test_valid_answered_with_leading_and_trailing_whitespace(self) -> None:
+        raw = '  \n\t{"status":"answered","value":"-123.45","company":null,"evidence":[]}\r\n  '
+        parsed = grade.parse_response(raw)
+        assert parsed is not None
+        assert parsed.status == "answered"
+        assert parsed.value == "-123.45"
+        assert parsed.company is None
+        assert parsed.evidence == ()
+
+    def test_valid_no_answer_with_evidence_items(self) -> None:
+        raw = _resp(
+            status="no_answer",
+            value=None,
+            company=None,
+            evidence=[
+                {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-12-31"}
+            ],
+        )
+        parsed = grade.parse_response(raw)
+        assert parsed is not None
+        assert parsed.status == "no_answer"
+        assert parsed.evidence == (("sec-fsds-2026q1", "Assets", "2025-12-31"),)
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "",
+            "not json",
+            "[]",
+            '"hello"',
+            "42",
+            "null",
+            'prefix {"status":"no_answer","value":null,"company":null,"evidence":[]}',
+            '{"status":"no_answer","value":null,"company":null,"evidence":[]} suffix',
+            '```json\n{"status":"no_answer","value":null,"company":null,"evidence":[]}\n```',
+            # Duplicate keys (top-level and inside evidence)
+            '{"status":"no_answer","status":"no_answer","value":null,"company":null,"evidence":[]}',
+            '{"status":"answered","value":"1","company":null,"evidence":[{"source":"a","source":"a","account":"b","period":"c"}]}',
+            # Missing or extra top-level keys
+            '{"status":"no_answer","value":null,"company":null}',
+            '{"status":"no_answer","value":null,"company":null,"evidence":[],"extra":1}',
+            # Invalid status
+            _resp(status="unknown", value=None, company=None),
+            _resp(status=123, value=None, company=None),
+            # Value must be string matching -?\d+(\.\d+)? (ASCII only, no JSON number)
+            _resp(status="answered", value=100, company=None),
+            _resp(status="answered", value=1.25, company=None),
+            _resp(status="answered", value=True, company=None),
+            _resp(status="answered", value="", company=None),
+            _resp(status="answered", value="+100", company=None),
+            _resp(status="answered", value="1e5", company=None),
+            _resp(status="answered", value="1,000", company=None),
+            _resp(status="answered", value=".5", company=None),
+            _resp(status="answered", value="5.", company=None),
+            _resp(status="answered", value=" 100", company=None),
+            _resp(status="answered", value="100 ", company=None),
+            _resp(status="answered", value="100\n", company=None),
+            _resp(status="answered", value="\u0661\u0662\u0663", company=None),
+            '{"status":"answered","value":NaN,"company":null,"evidence":[]}',
+            # Company must be non-empty string
+            _resp(status="answered", value=None, company=""),
+            _resp(status="answered", value=None, company="   "),
+            _resp(status="answered", value=None, company=12345),
+            # Status vs value/company XOR rules
+            _resp(status="no_answer", value="10", company=None),
+            _resp(status="no_answer", value=None, company="1001"),
+            _resp(status="answered", value=None, company=None),
+            _resp(status="answered", value="10", company="1001"),
+            # Evidence validation
+            _resp(status="no_answer", value=None, company=None, evidence="bad"),
+            _resp(status="no_answer", value=None, company=None, evidence={}),
+            _resp(status="no_answer", value=None, company=None, evidence=["bad"]),
+            _resp(
+                status="no_answer",
+                value=None,
+                company=None,
+                evidence=[{"source": "s", "account": "a"}],
+            ),
+            _resp(
+                status="no_answer",
+                value=None,
+                company=None,
+                evidence=[{"source": "s", "account": "a", "period": "p", "extra": "x"}],
+            ),
+            _resp(
+                status="no_answer",
+                value=None,
+                company=None,
+                evidence=[{"source": 1, "account": "a", "period": "p"}],
+            ),
+            _resp(
+                status="no_answer",
+                value=None,
+                company=None,
+                evidence=[{"source": "s", "account": None, "period": "p"}],
+            ),
+        ],
+    )
+    def test_invalid_formats_return_none(self, raw: str) -> None:
+        assert grade.parse_response(raw) is None
+
+
+# ------------------------------------------------------------------ outcomes & boundaries
+
+
+class TestOutcomesAndBoundaries:
+    def test_all_six_outcomes_and_summary_structure(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = _make_bench(tmp_path / "repo", _sample_answers(), _sample_facts())
+        responses = tmp_path / "responses.jsonl"
+        _write_jsonl(
+            responses,
+            [
+                # v1-dev-001: direct -> correct (with decimal .00 equivalence)
+                {
+                    "id": "v1-dev-001",
+                    "response": _resp(
+                        "answered",
+                        value="5000000.00",
+                        evidence=[
+                            {
+                                "source": "sec-fsds-2026q1",
+                                "account": "Assets",
+                                "period": "2025-12-31",
+                            }
+                        ],
+                    ),
+                },
+                # v1-dev-002: calculation -> gave_up
+                {
+                    "id": "v1-dev-002",
+                    "response": _resp("no_answer"),
+                },
+                # v1-dev-003: comparison -> bad_format
+                {
+                    "id": "v1-dev-003",
+                    "response": "The answer is 11.111.111/0001-11",
+                },
+                # v1-dev-004: no_answer -> invented
+                {
+                    "id": "v1-dev-004",
+                    "response": _resp("answered", value="123"),
+                },
+                # v1-dev-005: calculation -> missing (omitted)
+                # v1-dev-006: no_answer -> correct
+                {
+                    "id": "v1-dev-006",
+                    "response": _resp("no_answer"),
+                },
+            ],
+        )
+
+        out_dir = tmp_path / "out"
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(responses),
+                "--out",
+                str(out_dir),
+                "--name",
+                "sys-a",
+            ],
+            root=root,
+        )
+        stdout = capsys.readouterr().out
+
+        assert code == 0
+        assert not (root / "results" / "exam_runs.jsonl").exists()
+
+        graded_lines = [
+            json.loads(line)
+            for line in (out_dir / "graded.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [r["id"] for r in graded_lines] == [a["id"] for a in _sample_answers()]
+        by_id = {r["id"]: r for r in graded_lines}
+
+        assert by_id["v1-dev-001"] == {
+            "id": "v1-dev-001",
+            "outcome": "correct",
+            "detail": None,
+            "evidence_ok": True,
+        }
+        assert by_id["v1-dev-002"] == {
+            "id": "v1-dev-002",
+            "outcome": "gave_up",
+            "detail": None,
+            "evidence_ok": None,
+        }
+        assert by_id["v1-dev-003"] == {
+            "id": "v1-dev-003",
+            "outcome": "bad_format",
+            "detail": None,
+            "evidence_ok": None,
+        }
+        assert by_id["v1-dev-004"] == {
+            "id": "v1-dev-004",
+            "outcome": "invented",
+            "detail": None,
+            "evidence_ok": None,
+        }
+        assert by_id["v1-dev-005"] == {
+            "id": "v1-dev-005",
+            "outcome": "missing",
+            "detail": None,
+            "evidence_ok": None,
+        }
+        assert by_id["v1-dev-006"] == {
+            "id": "v1-dev-006",
+            "outcome": "correct",
+            "detail": None,
+            "evidence_ok": None,
+        }
+
+        summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+        assert summary["name"] == "sys-a"
+        assert summary["split"] == "dev"
+        assert summary["hits"] == 2
+        assert summary["total"] == 6
+        assert summary["accuracy"] == pytest.approx(2 / 6)
+        assert len(summary["ci95"]) == 2
+        assert 0.0 <= summary["ci95"][0] <= summary["ci95"][1] <= 1.0
+        assert summary["outcomes"] == {
+            "correct": 2,
+            "wrong": 0,
+            "missing": 1,
+            "bad_format": 1,
+            "invented": 1,
+            "gave_up": 1,
+        }
+        assert summary["invented_rate"] == pytest.approx(1 / 2)
+        assert summary["gave_up_rate"] == pytest.approx(1 / 4)
+        assert summary["evidence"] == {"ok": 1, "total": 1}
+        assert summary["details"] == {
+            "wrong_field": 0,
+            "other_company": 0,
+            "unknown_company": 0,
+            "sign": 0,
+            "scale": 0,
+            "percent": 0,
+            "other_metric": 0,
+            "other": 0,
+        }
+        assert summary["by_type"]["direct"]["hits"] == 1
+        assert summary["by_type"]["direct"]["total"] == 1
+        assert summary["by_type"]["direct"]["accuracy"] == pytest.approx(1.0)
+        assert summary["by_type"]["calculation"]["hits"] == 0
+        assert summary["by_type"]["calculation"]["total"] == 2
+        assert summary["by_type"]["comparison"]["hits"] == 0
+        assert summary["by_type"]["comparison"]["total"] == 1
+        assert summary["by_type"]["no_answer"]["hits"] == 1
+        assert summary["by_type"]["no_answer"]["total"] == 2
+        assert summary["by_source"]["sec"]["hits"] == 2
+        assert summary["by_source"]["sec"]["total"] == 3
+        assert summary["by_source"]["cvm"]["hits"] == 0
+        assert summary["by_source"]["cvm"]["total"] == 3
+        assert summary["by_type_and_source"]["direct/sec"]["hits"] == 1
+        assert summary["by_type_and_source"]["direct/sec"]["total"] == 1
+        assert summary["by_type_and_source"]["no_answer/sec"]["hits"] == 1
+        assert summary["by_type_and_source"]["no_answer/sec"]["total"] == 1
+        assert summary["by_type_and_source"]["no_answer/cvm"]["hits"] == 0
+        assert summary["by_type_and_source"]["no_answer/cvm"]["total"] == 1
+        assert summary["responses_sha256"] == _sha256_file(responses)
+        assert summary["answers_sha256"] == _sha256_file(
+            root / "benchmark" / "v1" / "dev" / "answers.jsonl"
+        )
+        assert summary["grader_sha256"] == _sha256_file(Path(grade.__file__).resolve())
+
+        # Never leak ground truth answers in terminal or outputs
+        assert "5000000" not in stdout
+        assert "11.111.111/0001-11" not in stdout
+        assert "1.2500000000" not in stdout
+        assert "5000000" not in (out_dir / "graded.jsonl").read_text(encoding="utf-8")
+
+    def test_calculation_boundary_0_0001_exact_and_slightly_above(
+        self, tmp_path: Path
+    ) -> None:
+        answers = [
+            {
+                "id": "q1",
+                "status": "answered",
+                "value": "1.2500000000",
+                "company": None,
+                "source": "sec",
+                "type": "calculation",
+                "reason": None,
+                "metric": "current_ratio",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            },
+            {
+                "id": "q2",
+                "status": "answered",
+                "value": "1.2500000000",
+                "company": None,
+                "source": "sec",
+                "type": "calculation",
+                "reason": None,
+                "metric": "current_ratio",
+                "date": "2025-12-31",
+                "company_ids": ["2"],
+            },
+            {
+                "id": "q3",
+                "status": "answered",
+                "value": "1.2500000000",
+                "company": None,
+                "source": "sec",
+                "type": "calculation",
+                "reason": None,
+                "metric": "current_ratio",
+                "date": "2025-12-31",
+                "company_ids": ["3"],
+            },
+            {
+                "id": "q4",
+                "status": "answered",
+                "value": "-0.5000000000",
+                "company": None,
+                "source": "sec",
+                "type": "calculation",
+                "reason": None,
+                "metric": "asset_growth",
+                "date": "2025-12-31",
+                "company_ids": ["4"],
+            },
+            {
+                "id": "q5",
+                "status": "answered",
+                "value": "-0.5000000000",
+                "company": None,
+                "source": "sec",
+                "type": "calculation",
+                "reason": None,
+                "metric": "asset_growth",
+                "date": "2025-12-31",
+                "company_ids": ["5"],
+            },
+            # Direct must be exact (0.0001 diff is WRONG for direct)
+            {
+                "id": "q6",
+                "status": "answered",
+                "value": "1000",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["6"],
+            },
+        ]
+        root = _make_bench(tmp_path / "repo", answers, [])
+        responses = tmp_path / "resp.jsonl"
+        _write_jsonl(
+            responses,
+            [
+                {"id": "q1", "response": _resp("answered", value="1.2501")},  # exact +0.0001
+                {"id": "q2", "response": _resp("answered", value="1.2499")},  # exact -0.0001
+                {"id": "q3", "response": _resp("answered", value="1.2501000001")},  # > 0.0001
+                {"id": "q4", "response": _resp("answered", value="-0.5001")},  # exact -0.0001
+                {"id": "q5", "response": _resp("answered", value="-0.50010001")},  # > 0.0001
+                {"id": "q6", "response": _resp("answered", value="1000.0001")},  # direct exact
+            ],
+        )
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(responses),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "bounds",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        rows = {
+            r["id"]: r
+            for r in (
+                json.loads(line)
+                for line in (out / "graded.jsonl").read_text(encoding="utf-8").splitlines()
+            )
+        }
+        assert rows["q1"]["outcome"] == "correct"
+        assert rows["q2"]["outcome"] == "correct"
+        assert rows["q3"]["outcome"] == "wrong"
+        assert rows["q3"]["detail"] == "other"
+        assert rows["q4"]["outcome"] == "correct"
+        assert rows["q5"]["outcome"] == "wrong"
+        assert rows["q6"]["outcome"] == "wrong"
+
+
+# ------------------------------------------------------------------ wrong details & priority
+
+
+class TestWrongDetailsAndPriority:
+    def _grade_one(
+        self,
+        tmp_path: Path,
+        answer: dict[str, Any],
+        response_text: str,
+        facts: list[list[str]] | None = None,
+    ) -> dict[str, Any]:
+        root = _make_bench(tmp_path / "repo", [answer], facts or [])
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answer["id"], "response": response_text}])
+        out = tmp_path / "out"
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(resp_path),
+                "--out",
+                str(out),
+                "--name",
+                "t",
+            ],
+            root=root,
+        )
+        assert code == 0
+        return json.loads((out / "graded.jsonl").read_text(encoding="utf-8").strip())
+
+    def test_wrong_field_for_direct_and_comparison(self, tmp_path: Path) -> None:
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "5000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r1 = self._grade_one(tmp_path / "a", direct_ans, _resp("answered", company="100"))
+        assert r1["outcome"] == "wrong"
+        assert r1["detail"] == "wrong_field"
+
+        comp_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": None,
+            "company": "100",
+            "source": "sec",
+            "type": "comparison",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100", "200", "300", "400", "500"],
+        }
+        # Giving value in comparison must be wrong_field (priority 1, NOT unknown_company)
+        r2 = self._grade_one(tmp_path / "b", comp_ans, _resp("answered", value="100"))
+        assert r2["outcome"] == "wrong"
+        assert r2["detail"] == "wrong_field"
+
+    def test_comparison_other_company_and_unknown_company(self, tmp_path: Path) -> None:
+        comp_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": None,
+            "company": "100",
+            "source": "sec",
+            "type": "comparison",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100", "200", "300", "400", "500"],
+        }
+        r_correct = self._grade_one(tmp_path / "ok", comp_ans, _resp("answered", company="100"))
+        assert r_correct["outcome"] == "correct"
+        assert r_correct["detail"] is None
+
+        r_other = self._grade_one(tmp_path / "oth", comp_ans, _resp("answered", company="200"))
+        assert r_other["outcome"] == "wrong"
+        assert r_other["detail"] == "other_company"
+
+        r_unk = self._grade_one(
+            tmp_path / "unk",
+            comp_ans,
+            _resp("answered", company="999"),
+            facts=[["sec", "999", "total_assets", "1000"]],
+        )
+        assert r_unk["outcome"] == "wrong"
+        assert r_unk["detail"] == "unknown_company"
+
+    def test_sign_in_direct_and_calculation(self, tmp_path: Path) -> None:
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "-2500000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "net_income",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r_dir = self._grade_one(tmp_path / "d", direct_ans, _resp("answered", value="2500000"))
+        assert r_dir["detail"] == "sign"
+
+        # Direct sign must be exact (no 0.0001 tolerance)
+        r_dir_inexact = self._grade_one(
+            tmp_path / "d2", direct_ans, _resp("answered", value="2500000.0001")
+        )
+        assert r_dir_inexact["detail"] == "other"
+
+        # Calculation sign uses 0.0001 tolerance
+        calc_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": "-0.1500000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "asset_growth",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r_calc = self._grade_one(tmp_path / "c", calc_ans, _resp("answered", value="0.1501"))
+        assert r_calc["detail"] == "sign"
+
+    @pytest.mark.parametrize(
+        "wrong_val",
+        [
+            "5000",  # / 1_000 (resp * 1_000 == ans)
+            "5",  # / 1_000_000 (resp * 1_000_000 == ans)
+            "5000000000",  # * 1_000 (resp / 1_000 == ans)
+            "5000000000000",  # * 1_000_000 (resp / 1_000_000 == ans)
+        ],
+    )
+    def test_scale_all_four_factors_direct_only(
+        self, tmp_path: Path, wrong_val: str
+    ) -> None:
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "5000000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r = self._grade_one(tmp_path, direct_ans, _resp("answered", value=wrong_val))
+        assert r["outcome"] == "wrong"
+        assert r["detail"] == "scale"
+
+    def test_scale_does_not_apply_to_calculation(self, tmp_path: Path) -> None:
+        calc_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "0.5000000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "equity_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r = self._grade_one(tmp_path, calc_ans, _resp("answered", value="500"))
+        assert r["outcome"] == "wrong"
+        assert r["detail"] == "other"
+
+    def test_percent_calculation_only_and_tolerance(self, tmp_path: Path) -> None:
+        calc_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "0.1234000000",
+            "company": None,
+            "source": "cvm",
+            "type": "calculation",
+            "reason": None,
+            "metric": "net_margin",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        # 12.35 / 100 = 0.1235, diff = 0.0001 -> percent
+        r_ok = self._grade_one(tmp_path / "ok", calc_ans, _resp("answered", value="12.35"))
+        assert r_ok["detail"] == "percent"
+
+        # 12.3501 / 100 = 0.123501, diff = 0.000101 > 0.0001 -> other
+        r_out = self._grade_one(tmp_path / "out", calc_ans, _resp("answered", value="12.3501"))
+        assert r_out["detail"] == "other"
+
+        # Opposite direction (ans / 100) is NOT percent
+        r_rev = self._grade_one(tmp_path / "rev", calc_ans, _resp("answered", value="0.001234"))
+        assert r_rev["detail"] == "other"
+
+        # Direct does NOT use percent
+        direct_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": "100",
+            "company": None,
+            "source": "cvm",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        r_dir = self._grade_one(tmp_path / "dir", direct_ans, _resp("answered", value="10000"))
+        assert r_dir["detail"] == "other"
+
+    def test_other_metric_same_company_and_kind_only(self, tmp_path: Path) -> None:
+        facts = [
+            ["sec", "100", "total_assets", "5000000"],
+            ["sec", "100", "equity", "2000000"],
+            ["sec", "100", "current_ratio", "1.5000000000"],
+            ["sec", "100", "equity_ratio", "0.4000000000"],
+            ["sec", "100", "cash", "2"],
+            ["sec", "200", "equity", "8888888"],
+            ["sec", "200", "equity_ratio", "0.7500000000"],
+        ]
+        direct_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "5000000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        # Matches another amount of same company -> other_metric
+        r1 = self._grade_one(tmp_path / "a", direct_ans, _resp("answered", value="2000000"), facts)
+        assert r1["detail"] == "other_metric"
+
+        # Matches a ratio of same company -> must NOT be other_metric (amount vs ratio)
+        r2 = self._grade_one(tmp_path / "b", direct_ans, _resp("answered", value="1.5"), facts)
+        assert r2["detail"] == "other"
+
+        # Matches an amount of a DIFFERENT company -> must NOT be other_metric
+        r3 = self._grade_one(tmp_path / "c", direct_ans, _resp("answered", value="8888888"), facts)
+        assert r3["detail"] == "other"
+
+        calc_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": "1.5000000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "current_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        # Matches another ratio of same company within 0.0001 -> other_metric
+        r4 = self._grade_one(tmp_path / "d", calc_ans, _resp("answered", value="0.4001"), facts)
+        assert r4["detail"] == "other_metric"
+
+        # Matches an amount of same company -> must NOT be other_metric (ratio vs amount)
+        r5 = self._grade_one(tmp_path / "e", calc_ans, _resp("answered", value="2"), facts)
+        assert r5["detail"] == "other"
+
+        # Matches a ratio of DIFFERENT company -> must NOT be other_metric
+        r6 = self._grade_one(tmp_path / "f", calc_ans, _resp("answered", value="0.75"), facts)
+        assert r6["detail"] == "other"
+
+    def test_priority_order_sign_scale_percent_over_other_metric(
+        self, tmp_path: Path
+    ) -> None:
+        # 1. sign beats other_metric
+        facts_sign = [
+            ["sec", "100", "net_income", "-500"],
+            ["sec", "100", "cash", "500"],
+        ]
+        ans_sign = {
+            "id": "q1",
+            "status": "answered",
+            "value": "-500",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "net_income",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        assert (
+            self._grade_one(
+                tmp_path / "p1", ans_sign, _resp("answered", value="500"), facts_sign
+            )["detail"]
+            == "sign"
+        )
+
+        # 2. scale beats other_metric
+        facts_scale = [
+            ["sec", "100", "total_assets", "5000000"],
+            ["sec", "100", "cash", "5000"],
+        ]
+        ans_scale = {
+            "id": "q2",
+            "status": "answered",
+            "value": "5000000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        assert (
+            self._grade_one(
+                tmp_path / "p2", ans_scale, _resp("answered", value="5000"), facts_scale
+            )["detail"]
+            == "scale"
+        )
+
+        # 3. percent beats other_metric
+        facts_pct = [
+            ["sec", "100", "return_on_assets", "0.0500000000"],
+            ["sec", "100", "current_ratio", "5.0000000000"],
+        ]
+        ans_pct = {
+            "id": "q3",
+            "status": "answered",
+            "value": "0.0500000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "return_on_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        assert (
+            self._grade_one(
+                tmp_path / "p3", ans_pct, _resp("answered", value="5.0"), facts_pct
+            )["detail"]
+            == "percent"
+        )
+
+
+# ------------------------------------------------------------------ evidence
+
+
+class TestEvidence:
+    def _eval_evidence(
+        self,
+        tmp_path: Path,
+        answer: dict[str, Any],
+        response_text: str,
+    ) -> dict[str, Any]:
+        root = _make_bench(tmp_path / "repo", [answer], [])
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answer["id"], "response": response_text}])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp_path),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "ev",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        return json.loads((out / "graded.jsonl").read_text(encoding="utf-8").strip())
+
+    def test_ratio_requires_both_accounts_and_allows_extra(self, tmp_path: Path) -> None:
+        ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": "1.5000000000",
+            "company": None,
+            "source": "cvm",
+            "type": "calculation",
+            "reason": None,
+            "metric": "current_ratio",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        # Both accounts + extra -> True
+        r_ok = self._eval_evidence(
+            tmp_path / "ok",
+            ans,
+            _resp(
+                "answered",
+                value="1.5",
+                evidence=[
+                    {"source": "cvm-dfp-2025", "account": "1.01", "period": "2025-12-31"},
+                    {"source": "cvm-dfp-2025", "account": "2.01", "period": "2025-12-31"},
+                    {"source": "cvm-dfp-2025", "account": "1", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_ok["evidence_ok"] is True
+
+        # Only one of two accounts -> False
+        r_one = self._eval_evidence(
+            tmp_path / "one",
+            ans,
+            _resp(
+                "answered",
+                value="1.5",
+                evidence=[
+                    {"source": "cvm-dfp-2025", "account": "1.01", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_one["evidence_ok"] is False
+
+        # Wrong source label ("cvm" instead of "cvm-dfp-2025") -> False
+        r_src = self._eval_evidence(
+            tmp_path / "src",
+            ans,
+            _resp(
+                "answered",
+                value="1.5",
+                evidence=[
+                    {"source": "cvm", "account": "1.01", "period": "2025-12-31"},
+                    {"source": "cvm", "account": "2.01", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_src["evidence_ok"] is False
+
+        # Wrong answer still evaluates evidence_ok
+        r_wrong = self._eval_evidence(
+            tmp_path / "wrong",
+            ans,
+            _resp(
+                "answered",
+                value="9.9",
+                evidence=[
+                    {"source": "cvm-dfp-2025", "account": "1.01", "period": "2025-12-31"},
+                    {"source": "cvm-dfp-2025", "account": "2.01", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_wrong["outcome"] == "wrong"
+        assert r_wrong["evidence_ok"] is True
+
+    def test_asset_growth_requires_current_and_previous_year_end_of_month(
+        self, tmp_path: Path
+    ) -> None:
+        # 2025-02-28 -> previous year end of February is 2024-02-29 (leap year!)
+        ans_leap = {
+            "id": "q1",
+            "status": "answered",
+            "value": "0.1000000000",
+            "company": None,
+            "source": "sec",
+            "type": "calculation",
+            "reason": None,
+            "metric": "asset_growth",
+            "date": "2025-02-28",
+            "company_ids": ["100"],
+        }
+        r_ok = self._eval_evidence(
+            tmp_path / "ok",
+            ans_leap,
+            _resp(
+                "answered",
+                value="0.1",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-02-28"},
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2024-02-29"},
+                ],
+            ),
+        )
+        assert r_ok["evidence_ok"] is True
+
+        # Using 2024-02-28 instead of 2024-02-29 -> False
+        r_bad_day = self._eval_evidence(
+            tmp_path / "bad_day",
+            ans_leap,
+            _resp(
+                "answered",
+                value="0.1",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-02-28"},
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2024-02-28"},
+                ],
+            ),
+        )
+        assert r_bad_day["evidence_ok"] is False
+
+        # Missing previous year -> False
+        r_missing_prev = self._eval_evidence(
+            tmp_path / "no_prev",
+            ans_leap,
+            _resp(
+                "answered",
+                value="0.1",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-02-28"},
+                ],
+            ),
+        )
+        assert r_missing_prev["evidence_ok"] is False
+
+    def test_comparison_and_direct_accounts_mapping(self, tmp_path: Path) -> None:
+        # Comparison on return_on_assets (SEC): needs NetIncomeLoss and Assets at date
+        comp_ans = {
+            "id": "q1",
+            "status": "answered",
+            "value": None,
+            "company": "100",
+            "source": "sec",
+            "type": "comparison",
+            "reason": None,
+            "metric": "return_on_assets",
+            "date": "2025-12-31",
+            "company_ids": ["100", "200", "300", "400", "500"],
+        }
+        r_comp = self._eval_evidence(
+            tmp_path / "comp",
+            comp_ans,
+            _resp(
+                "answered",
+                company="100",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "NetIncomeLoss", "period": "2025-12-31"},
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_comp["evidence_ok"] is True
+
+        # CVM net_margin: needs 3.11 and 3.01
+        nm_ans = {
+            "id": "q2",
+            "status": "answered",
+            "value": "0.2000000000",
+            "company": None,
+            "source": "cvm",
+            "type": "calculation",
+            "reason": None,
+            "metric": "net_margin",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        r_nm = self._eval_evidence(
+            tmp_path / "nm",
+            nm_ans,
+            _resp(
+                "answered",
+                value="0.2",
+                evidence=[
+                    {"source": "cvm-dfp-2025", "account": "3.11", "period": "2025-12-31"},
+                    {"source": "cvm-dfp-2025", "account": "3.01", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_nm["evidence_ok"] is True
+
+        # SEC total_assets_prev: uses Assets and ans.date (2024-12-31)
+        prev_ans = {
+            "id": "q3",
+            "status": "answered",
+            "value": "4000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "total_assets_prev",
+            "date": "2024-12-31",
+            "company_ids": ["100"],
+        }
+        r_prev = self._eval_evidence(
+            tmp_path / "prev",
+            prev_ans,
+            _resp(
+                "answered",
+                value="4000",
+                evidence=[
+                    {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2024-12-31"},
+                ],
+            ),
+        )
+        assert r_prev["evidence_ok"] is True
+
+
+# ------------------------------------------------------------------ safety, errors & exam log
+
+
+class TestSafetyAndExamLog:
+    def test_exam_without_confirm_refuses_and_writes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "answered",
+                "value": "100",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v1-exam-001", "response": _resp("answered", value="100")}])
+        out = tmp_path / "out"
+
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "exam",
+                "--responses",
+                str(resp),
+                "--out",
+                str(out),
+                "--name",
+                "run1",
+            ],
+            root=root,
+        )
+        err = capsys.readouterr().err
+
+        assert code == 1
+        assert err != ""
+        assert not out.exists()
+        assert not (root / "results").exists()
+
+    def test_exam_with_confirm_appends_two_runs_without_rewriting(
+        self, tmp_path: Path
+    ) -> None:
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "answered",
+                "value": "100",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            },
+            {
+                "id": "v1-exam-002",
+                "status": "no_answer",
+                "value": None,
+                "company": None,
+                "source": "cvm",
+                "type": "no_answer",
+                "reason": "missing_year",
+                "metric": "total_assets",
+                "date": "2022-12-31",
+                "company_ids": ["2"],
+            },
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp1 = tmp_path / "r1.jsonl"
+        _write_jsonl(
+            resp1,
+            [
+                {"id": "v1-exam-001", "response": _resp("answered", value="100")},
+                {"id": "v1-exam-002", "response": _resp("no_answer")},
+            ],
+        )
+        resp2 = tmp_path / "r2.jsonl"
+        _write_jsonl(
+            resp2,
+            [
+                {"id": "v1-exam-001", "response": _resp("answered", value="999")},
+                {"id": "v1-exam-002", "response": _resp("no_answer")},
+            ],
+        )
+
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp1),
+                    "--out",
+                    str(tmp_path / "out1"),
+                    "--name",
+                    "agent-1",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        log_path = root / "results" / "exam_runs.jsonl"
+        first_line_raw = log_path.read_text(encoding="utf-8")
+
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp2),
+                    "--out",
+                    str(tmp_path / "out2"),
+                    "--name",
+                    "agent-2",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+
+        full_text = log_path.read_text(encoding="utf-8")
+        assert full_text.startswith(first_line_raw)
+        lines = [json.loads(line) for line in full_text.splitlines()]
+        assert len(lines) == 2
+
+        expected_keys = {
+            "utc",
+            "name",
+            "responses_sha256",
+            "answers_sha256",
+            "grader_sha256",
+            "hits",
+            "total",
+        }
+        assert set(lines[0].keys()) == expected_keys
+        assert set(lines[1].keys()) == expected_keys
+        assert lines[0]["name"] == "agent-1"
+        assert lines[0]["hits"] == 2
+        assert lines[0]["total"] == 2
+        assert lines[0]["responses_sha256"] == _sha256_file(resp1)
+        assert lines[0]["answers_sha256"] == _sha256_file(
+            root / "benchmark" / "v1" / "exam" / "answers.jsonl"
+        )
+        assert lines[0]["grader_sha256"] == _sha256_file(Path(grade.__file__).resolve())
+        assert lines[1]["name"] == "agent-2"
+        assert lines[1]["hits"] == 1
+        assert lines[1]["total"] == 2
+        assert lines[1]["responses_sha256"] == _sha256_file(resp2)
+
+    def test_error_conditions_stop_with_code_1_and_write_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        exam_ans = [
+            {
+                "id": "v1-exam-001",
+                "status": "no_answer",
+                "value": None,
+                "company": None,
+                "source": "sec",
+                "type": "no_answer",
+                "reason": "missing_year",
+                "metric": "total_assets",
+                "date": "2022-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+
+        # 1. Duplicate id
+        dup = tmp_path / "dup.jsonl"
+        _write_jsonl(
+            dup,
+            [
+                {"id": "v1-dev-001", "response": _resp("no_answer")},
+                {"id": "v1-dev-001", "response": _resp("no_answer")},
+            ],
+        )
+        out1 = tmp_path / "out_dup"
+        assert (
+            grade.main(
+                ["score", "--split", "dev", "--responses", str(dup), "--out", str(out1), "--name", "x"],
+                root=root,
+            )
+            == 1
+        )
+        assert not out1.exists()
+
+        # 2. Unknown id
+        unk = tmp_path / "unk.jsonl"
+        _write_jsonl(unk, [{"id": "v1-dev-999", "response": _resp("no_answer")}])
+        out2 = tmp_path / "out_unk"
+        assert (
+            grade.main(
+                ["score", "--split", "dev", "--responses", str(unk), "--out", str(out2), "--name", "x"],
+                root=root,
+            )
+            == 1
+        )
+        assert not out2.exists()
+
+        # 3. ID from other split (exam ID passed to dev)
+        other_split = tmp_path / "other_split.jsonl"
+        _write_jsonl(other_split, [{"id": "v1-exam-001", "response": _resp("no_answer")}])
+        out3 = tmp_path / "out_other"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(other_split),
+                    "--out",
+                    str(out3),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out3.exists()
+
+        # 4. Extra key or non-string response in responses JSONL
+        bad_row = tmp_path / "bad_row.jsonl"
+        _write_jsonl(
+            bad_row,
+            [{"id": "v1-dev-001", "response": {"status": "no_answer"}}],
+        )
+        out4 = tmp_path / "out_bad_row"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(bad_row),
+                    "--out",
+                    str(out4),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out4.exists()
+
+        # 5. Output DIR already exists
+        existing_out = tmp_path / "existing"
+        existing_out.mkdir()
+        valid_resp = tmp_path / "valid.jsonl"
+        _write_jsonl(valid_resp, [])
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(valid_resp),
+                    "--out",
+                    str(existing_out),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+
+        # 6. SHA-256 mismatch on answers.jsonl (still valid JSONL!)
+        ans_path = root / "benchmark" / "v1" / "dev" / "answers.jsonl"
+        orig_ans_text = ans_path.read_text(encoding="utf-8")
+        assert '"5000000"' in orig_ans_text
+        ans_path.write_text(
+            orig_ans_text.replace('"5000000"', '"5000001"', 1),
+            encoding="utf-8",
+            newline="\n",
+        )
+        out6 = tmp_path / "out_sha"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(valid_resp),
+                    "--out",
+                    str(out6),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out6.exists()
+        # Restore answers.jsonl for next check
+        ans_path.write_text(orig_ans_text, encoding="utf-8", newline="\n")
+
+        # 7. Extra key and duplicate key in responses JSONL
+        extra_key = tmp_path / "extra_key.jsonl"
+        extra_key.write_text(
+            json.dumps({"id": "v1-dev-001", "response": _resp("no_answer"), "extra": 1}) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        out7 = tmp_path / "out_extra_key"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(extra_key),
+                    "--out",
+                    str(out7),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out7.exists()
+
+        dup_key = tmp_path / "dup_key.jsonl"
+        dup_key.write_text(
+            '{"id": "v1-dev-001", "id": "v1-dev-001", "response": "{\\"status\\":\\"no_answer\\",\\"value\\":null,\\"company\\":null,\\"evidence\\":[]}"}\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        out8 = tmp_path / "out_dup_key"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(dup_key),
+                    "--out",
+                    str(out8),
+                    "--name",
+                    "x",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out8.exists()
+
+        # 8. Exam with --confirm-exam and existing --out does not touch exam_runs.jsonl
+        existing_exam_out = tmp_path / "existing_exam_out"
+        existing_exam_out.mkdir()
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(valid_resp),
+                    "--out",
+                    str(existing_exam_out),
+                    "--name",
+                    "x",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not (root / "results" / "exam_runs.jsonl").exists()
+
+
+# ------------------------------------------------------------------ statistics & compare
+
+
+class TestWilsonAndMcNemar:
+    def test_wilson_160_of_200_and_edges(self) -> None:
+        low, high = grade.wilson_ci95(160, 200)
+        assert round(low, 3) == 0.739
+        assert round(high, 3) == 0.850
+
+        low0, high0 = grade.wilson_ci95(0, 10)
+        assert low0 == 0.0
+        assert 0.0 < high0 < 1.0
+
+        low1, high1 = grade.wilson_ci95(10, 10)
+        assert 0.0 < low1 < 1.0
+        assert high1 == 1.0
+
+    def test_mcnemar_exact_values(self) -> None:
+        assert round(grade.mcnemar_p(15, 5), 4) == 0.0414
+        assert round(grade.mcnemar_p(5, 15), 4) == 0.0414
+        assert round(grade.mcnemar_p(14, 6), 4) == 0.1153
+        assert round(grade.mcnemar_p(6, 14), 4) == 0.1153
+        assert grade.mcnemar_p(0, 0) == 1.0
+        assert grade.mcnemar_p(10, 10) == 1.0
+
+    def _write_graded_dir(
+        self,
+        directory: Path,
+        name: str,
+        split: str,
+        outcomes: list[tuple[str, str]],
+    ) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        _write_jsonl(
+            directory / "graded.jsonl",
+            [
+                {"id": qid, "outcome": out, "detail": None, "evidence_ok": None}
+                for qid, out in outcomes
+            ],
+        )
+        hits = sum(1 for _, out in outcomes if out == "correct")
+        total = len(outcomes)
+        (directory / "summary.json").write_text(
+            json.dumps({"name": name, "split": split, "hits": hits, "total": total}) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        return directory
+
+    def test_compare_a_better_b_better_and_no_difference(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 15 only_a, 5 only_b -> p = 0.0414 -> Alpha is better (p < 0.05)
+        ids = [f"q{i:02d}" for i in range(25)]
+        out_a = [(qid, "correct" if i < 20 else "wrong") for i, qid in enumerate(ids)]
+        out_b = [(qid, "correct" if i < 5 or i >= 20 else "wrong") for i, qid in enumerate(ids)]
+        dir_a = self._write_graded_dir(tmp_path / "a", "Alpha", "dev", out_a)
+        dir_b = self._write_graded_dir(tmp_path / "b", "Beta", "dev", out_b)
+
+        code = grade.main(["compare", str(dir_a), str(dir_b)])
+        text = capsys.readouterr().out
+        assert code == 0
+        assert "Alpha is better (p < 0.05)" in text
+        assert "15" in text and "5" in text and "0.0414" in text
+
+        # Reversed -> Alpha (as dir_b) is still better, with only_a=5 and only_b=15
+        code_rev = grade.main(["compare", str(dir_b), str(dir_a)])
+        text_rev = capsys.readouterr().out
+        assert code_rev == 0
+        assert "Alpha is better (p < 0.05)" in text_rev
+        assert "only_a: 5" in text_rev
+        assert "only_b: 15" in text_rev
+
+        # 14 vs 6 -> p = 0.1153 -> No difference can be claimed
+        out_a2 = [(qid, "correct" if i < 19 else "wrong") for i, qid in enumerate(ids)]
+        out_b2 = [(qid, "correct" if i < 5 or i >= 19 else "wrong") for i, qid in enumerate(ids)]
+        dir_a2 = self._write_graded_dir(tmp_path / "a2", "Alpha", "dev", out_a2)
+        dir_b2 = self._write_graded_dir(tmp_path / "b2", "Beta", "dev", out_b2)
+        code_nd = grade.main(["compare", str(dir_a2), str(dir_b2)])
+        text_nd = capsys.readouterr().out
+        assert code_nd == 0
+        assert "No difference can be claimed" in text_nd
+        assert "0.1153" in text_nd
+
+        # Identical -> p = 1.0 -> No difference can be claimed
+        code_same = grade.main(["compare", str(dir_a), str(dir_a)])
+        text_same = capsys.readouterr().out
+        assert code_same == 0
+        assert "No difference can be claimed" in text_same
+
+    def test_compare_rejects_different_split_or_different_ids(
+        self, tmp_path: Path
+    ) -> None:
+        dir_dev = self._write_graded_dir(tmp_path / "d1", "A", "dev", [("q1", "correct")])
+        dir_exam = self._write_graded_dir(tmp_path / "d2", "B", "exam", [("q1", "correct")])
+        dir_ids = self._write_graded_dir(tmp_path / "d3", "C", "dev", [("q2", "correct")])
+
+        assert grade.main(["compare", str(dir_dev), str(dir_exam)]) == 1
+        assert grade.main(["compare", str(dir_dev), str(dir_ids)]) == 1
+
+    def test_compare_matches_by_id_regardless_of_row_order_and_boundary_0_0625(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 5 only_a, 0 only_b -> p = 2/32 = 0.0625 >= 0.05 -> No difference
+        # Rows in B are reversed relative to A to verify ID-based alignment.
+        out_a = [(f"q{i}", "correct") for i in range(5)]
+        out_b = [(f"q{i}", "wrong") for i in reversed(range(5))]
+        dir_a = self._write_graded_dir(tmp_path / "ord_a", "SysA", "dev", out_a)
+        dir_b = self._write_graded_dir(tmp_path / "ord_b", "SysB", "dev", out_b)
+
+        assert grade.main(["compare", str(dir_a), str(dir_b)]) == 0
+        out = capsys.readouterr().out
+        assert "only_a: 5" in out
+        assert "only_b: 0" in out
+        assert "0.0625" in out
+        assert "No difference can be claimed" in out
+
+
+class TestOrderDetailsAndAllAccounts:
+    def test_graded_jsonl_preserves_non_alphabetical_answers_order_and_counts_details(
+        self, tmp_path: Path
+    ) -> None:
+        answers = [
+            {
+                "id": "v1-dev-010",
+                "status": "answered",
+                "value": "-1000",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "net_income",
+                "date": "2025-12-31",
+                "company_ids": ["1"],
+            },
+            {
+                "id": "v1-dev-002",
+                "status": "answered",
+                "value": "5000000",
+                "company": None,
+                "source": "sec",
+                "type": "direct",
+                "reason": None,
+                "metric": "total_assets",
+                "date": "2025-12-31",
+                "company_ids": ["2"],
+            },
+            {
+                "id": "v1-dev-005",
+                "status": "answered",
+                "value": "0.1000000000",
+                "company": None,
+                "source": "cvm",
+                "type": "calculation",
+                "reason": None,
+                "metric": "equity_ratio",
+                "date": "2025-12-31",
+                "company_ids": ["3"],
+            },
+        ]
+        root = _make_bench(tmp_path / "repo", answers, [])
+        resp = tmp_path / "resp.jsonl"
+        _write_jsonl(
+            resp,
+            [
+                # wrong sign + valid evidence
+                {
+                    "id": "v1-dev-010",
+                    "response": _resp(
+                        "answered",
+                        value="1000",
+                        evidence=[
+                            {
+                                "source": "sec-fsds-2026q1",
+                                "account": "NetIncomeLoss",
+                                "period": "2025-12-31",
+                            }
+                        ],
+                    ),
+                },
+                # wrong scale + missing evidence
+                {
+                    "id": "v1-dev-002",
+                    "response": _resp("answered", value="5000", evidence=[]),
+                },
+                # wrong percent + valid evidence
+                {
+                    "id": "v1-dev-005",
+                    "response": _resp(
+                        "answered",
+                        value="10.0",
+                        evidence=[
+                            {"source": "cvm-dfp-2025", "account": "2.03", "period": "2025-12-31"},
+                            {"source": "cvm-dfp-2025", "account": "1", "period": "2025-12-31"},
+                        ],
+                    ),
+                },
+            ],
+        )
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "order-test",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        graded_rows = [
+            json.loads(line)
+            for line in (out / "graded.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [r["id"] for r in graded_rows] == ["v1-dev-010", "v1-dev-002", "v1-dev-005"]
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        assert summary["details"]["sign"] == 1
+        assert summary["details"]["scale"] == 1
+        assert summary["details"]["percent"] == 1
+        assert summary["details"]["other"] == 0
+        assert sum(summary["details"].values()) == summary["outcomes"]["wrong"] == 3
+        assert summary["evidence"] == {"ok": 2, "total": 3}
+
+    @pytest.mark.parametrize(
+        "source,metric,date_iso,expected_tuples",
+        [
+            ("sec", "total_assets", "2025-12-31", {("sec-fsds-2026q1", "Assets", "2025-12-31")}),
+            ("sec", "total_assets_prev", "2024-12-31", {("sec-fsds-2026q1", "Assets", "2024-12-31")}),
+            ("sec", "current_assets", "2025-12-31", {("sec-fsds-2026q1", "AssetsCurrent", "2025-12-31")}),
+            ("sec", "current_liabilities", "2025-12-31", {("sec-fsds-2026q1", "LiabilitiesCurrent", "2025-12-31")}),
+            ("sec", "equity", "2025-12-31", {("sec-fsds-2026q1", "StockholdersEquity", "2025-12-31")}),
+            ("sec", "cash", "2025-12-31", {("sec-fsds-2026q1", "CashAndCashEquivalentsAtCarryingValue", "2025-12-31")}),
+            ("sec", "net_income", "2025-12-31", {("sec-fsds-2026q1", "NetIncomeLoss", "2025-12-31")}),
+            ("sec", "operating_cash_flow", "2025-12-31", {("sec-fsds-2026q1", "NetCashProvidedByUsedInOperatingActivities", "2025-12-31")}),
+            ("cvm", "total_assets", "2025-12-31", {("cvm-dfp-2025", "1", "2025-12-31")}),
+            ("cvm", "total_assets_prev", "2024-12-31", {("cvm-dfp-2025", "1", "2024-12-31")}),
+            ("cvm", "current_assets", "2025-12-31", {("cvm-dfp-2025", "1.01", "2025-12-31")}),
+            ("cvm", "current_liabilities", "2025-12-31", {("cvm-dfp-2025", "2.01", "2025-12-31")}),
+            ("cvm", "equity", "2025-12-31", {("cvm-dfp-2025", "2.03", "2025-12-31")}),
+            ("cvm", "cash", "2025-12-31", {("cvm-dfp-2025", "1.01.01", "2025-12-31")}),
+            ("cvm", "net_income", "2025-12-31", {("cvm-dfp-2025", "3.11", "2025-12-31")}),
+            ("cvm", "operating_cash_flow", "2025-12-31", {("cvm-dfp-2025", "6.01", "2025-12-31")}),
+            ("cvm", "revenue", "2025-12-31", {("cvm-dfp-2025", "3.01", "2025-12-31")}),
+            (
+                "sec",
+                "equity_ratio",
+                "2025-12-31",
+                {
+                    ("sec-fsds-2026q1", "StockholdersEquity", "2025-12-31"),
+                    ("sec-fsds-2026q1", "Assets", "2025-12-31"),
+                },
+            ),
+            (
+                "cvm",
+                "asset_growth",
+                "2024-02-29",
+                {
+                    ("cvm-dfp-2025", "1", "2024-02-29"),
+                    ("cvm-dfp-2025", "1", "2023-02-28"),
+                },
+            ),
+        ],
+    )
+    def test_all_adr0008_f1_and_f2_evidence_accounts(
+        self,
+        source: str,
+        metric: str,
+        date_iso: str,
+        expected_tuples: set[tuple[str, str, str]],
+    ) -> None:
+        ans = grade.AnswerRecord(
+            qid="q",
+            status="answered",
+            value=None,
+            company=None,
+            source=source,
+            qtype="direct",
+            metric=metric,
+            date=date_iso,
+            company_ids=("1",),
+        )
+        assert grade.required_evidence(ans) == frozenset(expected_tuples)
+
+
+# ------------------------------------------------------------------ real dev smoke test
+
+
+def test_score_real_dev_split_smoke(tmp_path: Path) -> None:
+    """Smoke test against the real benchmark/v1/dev split (read-only)."""
+    resp = tmp_path / "empty_responses.jsonl"
+    resp.write_text("", encoding="utf-8", newline="\n")
+    out = tmp_path / "dev_out"
+
+    code = grade.main(
+        [
+            "score",
+            "--split",
+            "dev",
+            "--responses",
+            str(resp),
+            "--out",
+            str(out),
+            "--name",
+            "smoke-empty",
+        ],
+        root=REPO,
+    )
+    assert code == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["total"] == 40
+    assert summary["hits"] == 0
+    assert summary["outcomes"]["missing"] == 40
+    assert len(summary["by_type"]) == 4
+    assert len(summary["by_source"]) == 2
+    assert len(summary["by_type_and_source"]) == 8
