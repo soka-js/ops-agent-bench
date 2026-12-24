@@ -25,5 +25,4 @@ SOKA. El resto se puede construir y probar sin llamar a ningún modelo.
 - Falta decidir: proveedor, modelo, presupuesto y dónde vive la llave.
 
 ## Estado
-provisional: la decidió Claude el 2026-12-24, con permiso de SOKA para avanzar en su ausencia. Falta
-su aprobación.
+aprobada 2026-12-24

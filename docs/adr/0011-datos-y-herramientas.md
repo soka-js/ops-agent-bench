@@ -12,16 +12,20 @@ la comparación mezcla dos cosas: qué tan bien razona y qué tan bien lee archi
 - **K3. Datos crudos.** Las herramientas devuelven la escala, la moneda, la fecha y el segmento tal
   como vienen. No multiplican por mil ni eligen la fila correcta: eso lo decide quien responde.
 - **K4. Sin acceso al banco.** Ninguna herramienta lee `benchmark/` ni recibe rutas o SQL.
+- **K5. Filas siguientes.** Las listas se cortan en 50. `get_values` acepta un argumento opcional,
+  `offset`, para pedir las que siguen. No cambia qué filas hay ni su orden.
 
 ## Alternativa
 - **K1.** Leer los ZIP en cada pregunta.
 - **K2.** Dar al agente SQL libre, o usar un framework de agentes.
 - **K3.** Devolver los valores ya normalizados, lo que resolvería parte del examen.
+- **K5.** Subir el límite, o dejarlo así y declararlo como limitación.
 
 ## Consecuencias
 - El agente puede caer en las trampas reales de los datos, que es lo que se quiere medir.
 - SQL libre queda como una variante para comparar más adelante.
+- Sin K5, en 101 de 25.447 parejas empresa-cuenta de la SEC la fila correcta quedaría fuera del
+  alcance de quien responde. Medido el 2026-12-24 sobre las siete etiquetas del ADR 0008.
 
 ## Estado
-provisional: la decidió Claude el 2026-12-24, con permiso de SOKA para avanzar en su ausencia. Falta
-su aprobación.
+aprobada 2026-12-24
