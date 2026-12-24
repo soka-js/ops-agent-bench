@@ -235,6 +235,14 @@ def _load_cvm_member(
     member = f"dfp_cia_aberta_{statement}_{scope}_{period}.csv"
     expected = _expected_rows(entry, member)
     extracted, header = _extract_member(archive, member, tmp_dir, source, period)
+    allowed_cols = (
+        set(CVM_DATA_COLUMNS) if has_ini else set(CVM_DATA_COLUMNS) - {"DT_INI_EXERC"}
+    )
+    unexpected = [col for col in header if col not in allowed_cols]
+    if unexpected:
+        if extracted.exists():
+            extracted.unlink()
+        raise StoreError(f"{member}: unexpected column(s) {unexpected}")
     try:
         read_clause = _build_read_csv_clause(header, source)
         select_exprs = _cvm_select_expressions(has_ini)

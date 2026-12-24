@@ -41,10 +41,16 @@ def _make_rich_store(tmp_path: Path) -> Path:
     sub_lines.append(
         '0002-26-000001\t2000001\t"CAFÉ 100% ""O\'Brien"" INC"\t7370\t10-K\t20251231\t2025\tFY\t20260220\t2026-02-20\t0\t1\t1'
     )
-    # 55 companies sharing "BULKCORP" for >50 truncation tests
+    # Company with German eszett (ß) to verify identical normalization of query and stored data
+    sub_lines.append(
+        "0003-26-000001\t3000001\tStraße SA\t7370\t10-K\t20251231\t2025\tFY\t20260220\t2026-02-20\t0\t1\t1"
+    )
+    # 55 companies sharing "BULKCORP" for >50 truncation tests;
+    # first 50 also share "EXACTFIFTY" for exact-50 boundary tests.
     for idx in range(1, 56):
+        marker = " EXACTFIFTY" if idx <= 50 else ""
         sub_lines.append(
-            f"0099-26-{idx:06d}\t{9000000 + idx}\tBULKCORP {idx:02d} INC\t1000\t10-K\t20251231\t2025\tFY\t20260201\t2026-02-01\t0\t1\t1"
+            f"0099-26-{idx:06d}\t{9000000 + idx}\tBULKCORP{marker} {idx:02d} INC\t1000\t10-K\t20251231\t2025\tFY\t20260201\t2026-02-01\t0\t1\t1"
         )
 
     tag_lines = [
@@ -55,8 +61,9 @@ def _make_rich_store(tmp_path: Path) -> Path:
         "UnreportedTag\tus-gaap/2025\t0\t0\tmonetary\tI\tD\tAssets Current Unreported\t",
     ]
     for idx in range(1, 56):
+        marker = " ExactFifty" if idx <= 50 else ""
         tag_lines.append(
-            f"MetricTag{idx:02d}\tus-gaap/2025\t0\t0\tmonetary\tI\tD\tBulk Metric {idx:02d}\t"
+            f"MetricTag{idx:02d}\tus-gaap/2025\t0\t0\tmonetary\tI\tD\tBulk{marker} Metric {idx:02d}\t"
         )
 
     num_lines = [
@@ -81,6 +88,11 @@ def _make_rich_store(tmp_path: Path) -> Path:
     for idx in range(1, 56):
         num_lines.append(
             f"0099-26-000002\tMetricTag01\tus-gaap/2025\t20251231\t0\tUSD\tSeg={idx:02d}\t\t{idx * 10}\t"
+        )
+    # Exactly 50 value rows for MetricTag02 on company 9000002 (exact-50 boundary test)
+    for idx in range(1, 51):
+        num_lines.append(
+            f"0099-26-000002\tMetricTag02\tus-gaap/2025\t20251231\t0\tUSD\tSeg={idx:02d}\t\t{idx * 10}\t"
         )
 
     cvm_overrides = {
@@ -141,7 +153,11 @@ def test_tools_definitions_and_neutral_descriptions() -> None:
     serialized = json.dumps(tools.TOOLS)
     assert isinstance(serialized, str)
 
-    forbidden_hints = ("warning", "be careful", "remember to", "multiply", "duplicate", "trap", "tip:")
+    forbidden_hints = (
+        "warning", "be careful", "remember to", "multiply", "duplicate",
+        "trap", "tip:", "choose", "watch out",
+    )
+    by_name = {t["name"]: t for t in tools.TOOLS}
     for item in tools.TOOLS:
         assert set(item.keys()) == {"name", "description", "input_schema"}
         assert isinstance(item["description"], str) and len(item["description"]) > 20
@@ -152,6 +168,24 @@ def test_tools_definitions_and_neutral_descriptions() -> None:
         lower_desc = item["description"].lower()
         for word in forbidden_hints:
             assert word not in lower_desc, f"Tool {item['name']} description leaks advice: {word!r}"
+
+    # Descriptions must explain each field and its possible values, not merely list names
+    fc_desc = by_name["find_company"]["description"]
+    for token in ("fiscal_year", "period", "filed", "YYYY-MM-DD", "DFP", "accession"):
+        assert token in fc_desc, f"find_company description missing explanation for {token!r}"
+
+    sa_desc = by_name["search_accounts"]["description"]
+    for token in ("label", "version", "statement", "BPA", "BPP", "DRE", "DFC_MD", "DFC_MI", "scope", "consolidated", "individual"):
+        assert token in sa_desc, f"search_accounts description missing explanation for {token!r}"
+
+    gv_desc = by_name["get_values"]["description"]
+    for token in (
+        "period", "quarters", "unit", "segments", "coreg", "co-registrant",
+        "version", "statement", "scope", "label", "filing_period", "order",
+        "ÚLTIMO", "PENÚLTIMO", "period_start", "period_end", "scale", "MIL",
+        "UNIDADE", "currency", "REAL",
+    ):
+        assert token in gv_desc, f"get_values description missing explanation for {token!r}"
 
 
 # ---- Argument and dispatch validation
@@ -168,20 +202,28 @@ def test_tools_definitions_and_neutral_descriptions() -> None:
         ("find_company", {"query": True}),
         ("find_company", {"query": ""}),
         ("find_company", {"query": "   "}),
+        ("find_company", {"query": "\u0301"}),
+        ("find_company", {"query": " \u0300\u0301 "}),
+        ("find_company", {"query": "\ud800"}),
         ("search_accounts", {"source": "sec", "company_id": "1439725"}),
         ("search_accounts", {"source": "sec", "company_id": "1439725", "text": "", "extra": "x"}),
         ("search_accounts", {"source": "sec", "company_id": 1439725, "text": ""}),
         ("search_accounts", {"source": "sec", "company_id": "1439725", "text": None}),
         ("search_accounts", {"source": "br", "company_id": "1439725", "text": ""}),
         ("search_accounts", {"source": "SEC", "company_id": "1439725", "text": ""}),
+        ("search_accounts", {"source": "sec", "company_id": "\ud800", "text": ""}),
+        ("search_accounts", {"source": "sec", "company_id": "1439725", "text": "\ud800"}),
         ("get_values", {"source": "sec", "company_id": "1439725"}),
         ("get_values", {"source": "sec", "company_id": "1439725", "account": "Assets", "extra": 1}),
         ("get_values", {"source": "invalid", "company_id": "1439725", "account": "Assets"}),
         ("get_values", {"source": "sec", "company_id": "1439725", "account": 123}),
+        ("get_values", {"source": "sec", "company_id": "\ud800", "account": "Assets"}),
+        ("get_values", {"source": "sec", "company_id": "1439725", "account": "\ud800"}),
         ("calculate", {}),
         ("calculate", {"expression": "1+1", "extra": "x"}),
         ("calculate", {"expression": 42}),
         ("calculate", {"expression": False}),
+        ("calculate", {"expression": "1+\ud800"}),
     ],
 )
 def test_invalid_calls_raise_tool_error(box: tools.Toolbox, name: str, args: object) -> None:
@@ -281,6 +323,24 @@ def test_find_company_truncates_at_50_with_deterministic_order(box: tools.Toolbo
     assert ids == sorted(ids)
 
 
+def test_find_company_exactly_50_is_not_truncated(box: tools.Toolbox) -> None:
+    res = box.call("find_company", {"query": "EXACTFIFTY"})
+    assert res["total"] == 50
+    assert res["truncated"] is False
+    assert len(res["companies"]) == 50
+
+
+@pytest.mark.parametrize("query", ["Straße", "straße", "Strasse", "STRASSE"])
+def test_find_company_normalizes_query_and_data_identically(
+    box: tools.Toolbox, query: str
+) -> None:
+    res = box.call("find_company", {"query": query})
+    assert res["total"] == 1
+    assert res["truncated"] is False
+    assert res["companies"][0]["company_id"] == "3000001"
+    assert res["companies"][0]["name"] == "Straße SA"
+
+
 # ---- search_accounts
 
 def test_search_accounts_sec_splits_camel_case_and_requires_all_words(box: tools.Toolbox) -> None:
@@ -367,6 +427,13 @@ def test_search_accounts_truncates_at_50(box: tools.Toolbox) -> None:
     assert res["truncated"] is True
     assert len(res["accounts"]) == 50
     assert [a["account"] for a in res["accounts"]] == [f"MetricTag{i:02d}" for i in range(1, 51)]
+
+
+def test_search_accounts_exactly_50_is_not_truncated(box: tools.Toolbox) -> None:
+    res = box.call("search_accounts", {"source": "sec", "company_id": "9000001", "text": "exactfifty"})
+    assert res["total"] == 50
+    assert res["truncated"] is False
+    assert len(res["accounts"]) == 50
 
 
 # ---- get_values
@@ -505,12 +572,25 @@ def test_get_values_truncates_at_50(box: tools.Toolbox) -> None:
     assert len(res["values"]) == 50
 
 
+def test_get_values_exactly_50_is_not_truncated(box: tools.Toolbox) -> None:
+    res = box.call("get_values", {"source": "sec", "company_id": "9000002", "account": "MetricTag02"})
+    assert res["total"] == 50
+    assert res["truncated"] is False
+    assert len(res["values"]) == 50
+
+
 # ---- calculate
 
 @pytest.mark.parametrize(
     "expr,expected",
     [
         ("2 + 3 * 4", "14"),
+        (" 1+1", "2"),
+        ("\t2", "2"),
+        ("   ( 3 + 4 ) * 2  ", "14"),
+        ("1e38", "1" + "0" * 38),
+        ("1e49", "1" + "0" * 49),
+        ("1e38 + 0.5", "1" + "0" * 38 + ".5"),
         ("(2 + 3) * 4", "20"),
         ("-5 + +2", "-3"),
         ("0.1 + 0.2", "0.3"),
@@ -567,6 +647,9 @@ def test_calculate_accepts_exact_500_chars_and_rejects_501(box: tools.Toolbox) -
         "()",
         "1, 2",
         "0x10",
+        "1+1 # hi",
+        "1+\\\n2",
+        "1_000*2",
         "1e999999",
     ],
 )

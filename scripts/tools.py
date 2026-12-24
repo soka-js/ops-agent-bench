@@ -21,12 +21,13 @@ MAX_RESULTS = 50
 MAX_EXPRESSION_LENGTH = 500
 DECIMAL_PRECISION = 50
 DECIMAL_QUANT = Decimal("0.000000000001")
+MAX_RESULT_EXPONENT = 100
 VALID_SOURCES = frozenset({"sec", "cvm"})
 
 _CAMEL_SPLIT = re.compile(
     r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])"
 )
-_NON_DECIMAL_PREFIX = re.compile(r"^0[xXbBoO]")
+_ALLOWED_EXPR_CHARS = re.compile(r"^[0-9eE.+\-*/() \t\r\n]+$")
 
 
 class ToolError(Exception):
@@ -39,10 +40,18 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Search for companies across SEC and CVM filings by exact company_id (CIK or CNPJ) "
             "or by a case- and accent-insensitive substring of the company name. "
-            "Returns companies (each with source, company_id, name, and filings), total count, "
-            "and a truncated flag when more than 50 companies match. "
-            "Each SEC filing includes filing_id (adsh), form, fiscal_year, period, and filed date. "
-            "Each CVM filing includes filing_id (source_id), form (DFP), and period (DT_REFER)."
+            "Returns a JSON object with companies (at most 50 entries), total (number of matching "
+            "companies), and truncated (true when total exceeds 50). "
+            "Each company entry contains: source ('sec' or 'cvm'); company_id (CIK string for SEC "
+            "or formatted CNPJ string for CVM); name (company name from the filing); and filings "
+            "(list of filings for that company). "
+            "Each SEC filing object contains: filing_id (SEC accession number, adsh); form (SEC form "
+            "type such as '10-K', '10-Q', '20-F', or '8-K'); fiscal_year (fiscal year string such as "
+            "'2025', or empty string); period (reporting period end date in YYYY-MM-DD format, or "
+            "empty string); and filed (SEC filing date in YYYY-MM-DD format). "
+            "Each CVM filing object contains: filing_id (archive source_id, 'cvm-dfp-2024' or "
+            "'cvm-dfp-2025'); form ('DFP', annual financial statement); and period (reference date "
+            "DT_REFER in YYYY-MM-DD format)."
         ),
         "input_schema": {
             "type": "object",
@@ -59,11 +68,19 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_accounts",
         "description": (
-            "List accounts reported by a company whose account name or label contains all words "
-            "in text, ignoring case and accents. An empty text string lists all reported accounts. "
-            "Returns accounts, total count, and a truncated flag when more than 50 accounts match. "
-            "SEC accounts include account (tag name), label (tlabel), and version. "
-            "CVM accounts include account (account code), label (DS_CONTA), statement, and scope."
+            "List accounts reported by a company whose account identifier or label contains all "
+            "space-separated words in text, ignoring case and accents. An empty text string lists "
+            "all accounts reported by that company. "
+            "Returns a JSON object with accounts (at most 50 entries), total (number of matching "
+            "accounts), and truncated (true when total exceeds 50). "
+            "Each SEC account object contains: account (XBRL tag name such as 'AssetsCurrent'); "
+            "label (human-readable tag label tlabel from sec_tag, or empty string); and version "
+            "(taxonomy or extension version string such as 'us-gaap/2025' or a filing accession number). "
+            "Each CVM account object contains: account (account code CD_CONTA such as '1.01' or "
+            "'2.03'); label (Portuguese account description DS_CONTA); statement (financial statement "
+            "code: 'BPA' assets balance sheet, 'BPP' liabilities and equity balance sheet, 'DRE' "
+            "income statement, 'DFC_MD' direct cash flow, or 'DFC_MI' indirect cash flow); and "
+            "scope (consolidation scope: 'con' for consolidated or 'ind' for individual)."
         ),
         "input_schema": {
             "type": "object",
@@ -89,11 +106,25 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_values",
         "description": (
-            "Return all reported rows for a specific company and account, together with total count "
-            "and a truncated flag when more than 50 rows exist. "
-            "SEC rows include filing_id, version, period (YYYY-MM-DD), quarters, unit, segments, coreg, and value. "
-            "CVM rows include source_id, statement, scope, label, filing_period, order, period_start, "
-            "period_end, scale, currency, and value."
+            "Return all reported rows for a specific company and exact account identifier, together "
+            "with total (number of matching rows) and truncated (true when total exceeds 50). "
+            "Each SEC row contains: filing_id (SEC accession number adsh); version (taxonomy or "
+            "extension version such as 'us-gaap/2025'); period (fact end date ddate formatted as "
+            "YYYY-MM-DD); quarters (duration in quarters as text: '0' for point-in-time facts or "
+            "'1' to '4' for period flows); unit (unit of measure uom such as 'USD', 'EUR', 'shares', "
+            "or 'pure'); segments (XBRL segment dimension string, or empty string when none); "
+            "coreg (co-registrant name, or empty string for the primary registrant); and value "
+            "(reported value as raw text, or empty string). "
+            "Each CVM row contains: source_id (CVM archive identifier, 'cvm-dfp-2024' or "
+            "'cvm-dfp-2025'); statement ('BPA', 'BPP', 'DRE', 'DFC_MD', or 'DFC_MI'); scope "
+            "('con' for consolidated or 'ind' for individual); label (account description DS_CONTA "
+            "on that row); filing_period (filing reference date DT_REFER in YYYY-MM-DD format); "
+            "order (exercise order ORDEM_EXERC: 'ÚLTIMO' for the filing period or 'PENÚLTIMO' for "
+            "the prior comparative period); period_start (period start date DT_INI_EXERC in "
+            "YYYY-MM-DD format, empty string for 'BPA' and 'BPP'); period_end (period end date "
+            "DT_FIM_EXERC in YYYY-MM-DD format); scale (monetary scale ESCALA_MOEDA: 'MIL' for "
+            "thousands or 'UNIDADE' for single units); currency (monetary currency MOEDA, 'REAL'); "
+            "and value (reported numeric text in the unit indicated by scale)."
         ),
         "input_schema": {
             "type": "object",
@@ -119,16 +150,17 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "calculate",
         "description": (
-            "Evaluate an arithmetic expression containing numbers, +, -, *, /, unary sign, and parentheses "
-            "using 50-digit decimal arithmetic. Returns result as a decimal string with up to 12 decimal places "
-            "and no trailing zeros."
+            "Evaluate an arithmetic expression containing decimal numbers, +, -, *, /, unary sign, "
+            "parentheses, and spaces using 50-digit decimal arithmetic. "
+            "Returns a JSON object with result (computed decimal value as a string with up to "
+            "12 decimal places and no trailing zeros)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "expression": {
                     "type": "string",
-                    "description": "Arithmetic expression up to 500 characters using numbers, +, -, *, /, sign, and parentheses.",
+                    "description": "Arithmetic expression up to 500 characters using decimal numbers, +, -, *, /, unary sign, parentheses, and spaces.",
                 },
             },
             "required": ["expression"],
@@ -177,6 +209,10 @@ def _validate_args(arguments: Any, required: tuple[str, ...]) -> dict[str, str]:
             raise ToolError(
                 f"argument {key!r} must be a string, got {type(value).__name__}"
             )
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ToolError(f"argument {key!r} must be valid UTF-8 text") from exc
         validated[key] = value
     return validated
 
@@ -191,12 +227,9 @@ def _parse_number_node(node: ast.Constant, expression: str) -> Decimal:
     if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
         raise ToolError(f"unsupported literal in expression: {node.value!r}")
     segment = ast.get_source_segment(expression, node)
-    if segment is None:
-        raw = str(node.value)
-    else:
-        raw = segment.strip().replace("_", "")
-    if _NON_DECIMAL_PREFIX.match(raw):
-        raise ToolError(f"non-decimal numeric literal is not allowed: {raw!r}")
+    raw = str(node.value) if segment is None else segment.strip()
+    if "_" in raw:
+        raise ToolError(f"underscores are not allowed in numeric literals: {raw!r}")
     try:
         value = Decimal(raw)
     except InvalidOperation as exc:
@@ -238,10 +271,22 @@ def _eval_ast_node(node: ast.AST, expression: str) -> Decimal:
 def _format_decimal(value: Decimal) -> str:
     if not value.is_finite():
         raise ToolError("expression produced a non-finite result")
-    try:
-        quantized = value.quantize(DECIMAL_QUANT)
-    except InvalidOperation as exc:
-        raise ToolError("result exceeds supported decimal range") from exc
+    if value == 0:
+        return "0"
+    adjusted = value.adjusted()
+    if adjusted > MAX_RESULT_EXPONENT:
+        raise ToolError("result exceeds supported decimal range")
+    exponent = value.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -12:
+        with localcontext() as fmt_ctx:
+            fmt_ctx.prec = max(DECIMAL_PRECISION, max(0, adjusted) + 15)
+            fmt_ctx.rounding = ROUND_HALF_EVEN
+            try:
+                quantized = value.quantize(DECIMAL_QUANT)
+            except InvalidOperation as exc:
+                raise ToolError("result exceeds supported decimal range") from exc
+    else:
+        quantized = value
     text = format(quantized, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
@@ -256,10 +301,13 @@ def calculate_expression(expression: str) -> str:
         raise ToolError(
             f"expression length {len(expression)} exceeds maximum of {MAX_EXPRESSION_LENGTH} characters"
         )
-    if not expression.strip():
+    expr = expression.strip()
+    if not expr:
         raise ToolError("expression must not be empty")
+    if not _ALLOWED_EXPR_CHARS.fullmatch(expr):
+        raise ToolError("expression contains disallowed characters")
     try:
-        tree = ast.parse(expression, mode="eval")
+        tree = ast.parse(expr, mode="eval")
     except (SyntaxError, RecursionError) as exc:
         raise ToolError(f"invalid arithmetic expression: {exc}") from exc
 
@@ -267,7 +315,7 @@ def calculate_expression(expression: str) -> str:
         ctx.prec = DECIMAL_PRECISION
         ctx.rounding = ROUND_HALF_EVEN
         try:
-            result = _eval_ast_node(tree, expression)
+            result = +_eval_ast_node(tree, expr)
             return _format_decimal(result)
         except DivisionByZero as exc:
             raise ToolError("division by zero") from exc
@@ -282,6 +330,7 @@ class Toolbox:
         self._path = Path(db_path)
         self._con = duckdb.connect(str(self._path), read_only=True)
         self._con.execute("SET autoinstall_known_extensions = false")
+        self._company_index: tuple[tuple[str, str, str], ...] | None = None
 
     def close(self) -> None:
         self._con.close()
@@ -385,29 +434,35 @@ class Toolbox:
             for cnpj in filings_by_cnpj
         }
 
+    def _get_company_index(self) -> tuple[tuple[str, str, str], ...]:
+        if self._company_index is None:
+            sec_rows = self._con.execute(
+                "SELECT DISTINCT cik, name FROM sec_sub"
+            ).fetchall()
+            cvm_rows = self._con.execute(
+                "SELECT DISTINCT CNPJ_CIA, DENOM_CIA FROM cvm_line"
+            ).fetchall()
+            self._company_index = tuple(
+                ("sec", cid, normalize_text(name)) for cid, name in sec_rows
+            ) + tuple(
+                ("cvm", cid, normalize_text(name)) for cid, name in cvm_rows
+            )
+        return self._company_index
+
     def _find_company(self, arguments: Any) -> dict[str, Any]:
         args = _validate_args(arguments, ("query",))
         query = args["query"].strip()
-        if not query:
-            raise ToolError("query must not be empty")
         norm_query = normalize_text(query)
+        if not norm_query:
+            raise ToolError("query must not be empty")
 
-        matches = self._con.execute(
-            """
-            SELECT source, company_id
-            FROM (
-                SELECT DISTINCT 'sec' AS source, cik AS company_id
-                FROM sec_sub
-                WHERE cik = ? OR contains(lower(strip_accents(name)), ?)
-                UNION ALL
-                SELECT DISTINCT 'cvm' AS source, CNPJ_CIA AS company_id
-                FROM cvm_line
-                WHERE CNPJ_CIA = ? OR contains(lower(strip_accents(DENOM_CIA)), ?)
-            )
-            ORDER BY source, company_id
-            """,
-            [query, norm_query, query, norm_query],
-        ).fetchall()
+        matches = sorted(
+            {
+                (src, cid)
+                for src, cid, norm_name in self._get_company_index()
+                if cid == query or norm_query in norm_name
+            }
+        )
 
         total = len(matches)
         page = matches[:MAX_RESULTS]

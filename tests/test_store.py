@@ -471,3 +471,25 @@ def test_missing_required_column_fails(tmp_path: Path, capsys: pytest.CaptureFix
     assert store.main(["--out", str(out)], root=root) == 1
     assert "cik" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_extra_unknown_cvm_column_stops_with_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    extra_header = ";".join([*CVM_BS_HEADER, "EXTRA_COL"])
+    extra_row = ";".join([
+        "01.234.567/0001-89", "2025-12-31", "1", "EMPRESA SA", "001234",
+        "DF con - BPA", "REAL", "MIL", "ÚLTIMO", "2025-12-31", "1",
+        "Ativo Total", "500.00", "S", "unexpected_value",
+    ])
+    root = build_synthetic_repo(
+        tmp_path,
+        cvm_overrides={("cvm-dfp-2025", "BPA", "con"): [extra_header, extra_row]},
+    )
+    out = root / "build" / "store.duckdb"
+
+    assert store.main(["--out", str(out)], root=root) == 1
+    err = capsys.readouterr().err
+    assert "EXTRA_COL" in err
+    assert not out.exists()
+    assert not list((root / "build").iterdir()) if (root / "build").exists() else True
