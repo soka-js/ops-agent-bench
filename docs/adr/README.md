@@ -14,3 +14,7 @@ que él responda.
 | [D7](0007-banco-de-pruebas.md) | Banco de pruebas: tipos de pregunta, tamaño, respuesta exacta, acierto y pre-registro | aprobada 2026-12-23 |
 | [D8](0008-especificacion-del-banco.md) | Especificación del banco: cuentas, cálculos, selección, sin respuesta, formato y reparto del trabajo | aprobada 2026-12-23 |
 | [D9](0009-generacion-del-banco.md) | Generación del banco: filtro de calidad, reparto, sin pistas, selección, archivos y entrega | aprobada 2026-12-23 |
+| [D10](0010-calificador.md) | Calificador: formato, informe, diagnóstico, evidencia, comparación y cuidado del examen | aprobada 2026-12-24 |
+| [D11](0011-datos-y-herramientas.md) | Un almacén común y cuatro herramientas de datos crudos | provisional 2026-12-24 |
+| [D12](0012-linea-base.md) | Línea base sin IA: piso y búsqueda por palabras | provisional 2026-12-24 |
+| [D13](0013-ciclo-del-agente.md) | Ciclo del agente: propio, sin proveedor, con registro completo | provisional 2026-12-24 |

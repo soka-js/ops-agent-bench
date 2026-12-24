@@ -1,0 +1,82 @@
+# Tarea 12: la línea base sin IA
+
+Para Antigravity, por el carril. Preparada por Claude desde el chat el 2026-12-24.
+
+**Quién manda en esta corrida:** esta tarea y la sección "Reglas de este proyecto" de `AGENTS.md`
+mandan sobre `CLAUDE.md`. Ya tienes el sí para escribir lo que pide esta tarea. No crees archivos en
+`logs/` ni los leas.
+
+**No abras `benchmark/v1/exam/`**, ni para leer ni para probar. Es el examen. Usa `dev/`.
+
+Usa siempre `.venv\Scripts\python.exe`; `python` a secas abre la tienda de Microsoft. Solo biblioteca
+estándar, `duckdb` donde se indica y `pytest`. Si falta una decisión, no la tomes: termina con estado
+`bloqueado` y la pregunta.
+
+## Decisiones ya aprobadas
+`docs/adr/0012-linea-base.md` (L1 a L4) y `docs/adr/0011-datos-y-herramientas.md`. Usa
+`scripts/tools.py` para consultar y `scripts/grade.py` para medir. Python puro.
+
+## Archivos
+Crea solo `scripts/baseline.py` y `tests/test_baseline.py`.
+
+```
+scripts/baseline.py --system floor --split dev --store build/store.duckdb --out build/baseline/floor-dev.jsonl
+scripts/baseline.py --system lexical --split dev --store build/store.duckdb --out build/baseline/lexical-dev.jsonl
+```
+- Lee solo `benchmark/v1/<split>/questions.jsonl`. **No abre `answers.jsonl` ni `inputs/`.**
+- Escribe el JSONL que recibe `grade.py`: `id` y `response`, con el JSON del ADR 0008 (F5) como texto.
+- Con `--split exam` y sin `--confirm-exam` se niega. **No lo corras con el examen.**
+- Dos corridas dan los mismos bytes. Si `--out` existe, se detiene.
+
+## `floor`
+Siempre `no_answer`, sin consultar nada.
+
+## `lexical`
+Una búsqueda por palabras, como la haría un programador sin IA que no conoce el banco:
+
+1. Saca de la pregunta los identificadores (`CIK ...`, `CNPJ ...`), las fechas y las palabras.
+2. Separa la o las cantidades que se piden. Puede usar señales generales del inglés, como `divided by`
+   o `highest`.
+3. Para cada cantidad, elige entre las cuentas que reporta la empresa la que más se parece por
+   palabras, con pesos por rareza. Para la CVM usa un glosario de **palabras sueltas** inglés-portugués
+   de hasta 60 entradas.
+4. Elige la fila por fecha y duración. Aplica la escala.
+5. Calcula, compara o contesta. Si el parecido queda por debajo de un umbral, o falta la fila,
+   contesta `no_answer`.
+
+Llena `evidence` con las cuentas que usó.
+
+### Prohibido
+- Una tabla que diga qué etiqueta o código usar para una cantidad ("total current assets" →
+  `AssetsCurrent`), en cualquier forma, también dentro del glosario.
+- Expresiones que copien las plantillas completas de las preguntas, o casos especiales por id de
+  pregunta o de empresa.
+- Importar o copiar `calc.py`, `calc_sql.py` o `build_benchmark.py`.
+
+## Ajuste
+Puedes calificar con `grade.py` sobre `dev` todas las veces que quieras y ajustar pesos, glosario y
+umbral. **No hay meta de puntaje.** Un resultado bajo es un resultado válido: no fuerces la solución.
+En el resumen, di cuántas veces ajustaste, el resultado final de `dev` por tipo y fuente, y qué clase
+de preguntas no puede resolver y por qué.
+
+## Criterios de éxito
+1. `floor` acierta exactamente 10 de 40 en `dev`.
+2. `lexical` no tiene ninguna respuesta con mal formato ni faltante.
+3. Dos corridas de cada una dan los mismos bytes.
+
+## Pruebas
+Con herramientas simuladas y datos inventados: cada paso por separado, la escala, el umbral, el caso
+sin fila, una comparación, un cociente y que no se abre `answers.jsonl`.
+
+## Calidad de las pruebas
+La vez anterior, 9 de 10 errores puestos a propósito pasaron sin que las pruebas los notaran. Esta vez
+se va a repetir ese ensayo sobre tu código. Antes de entregar, hazlo tú: copia el código a
+`build/mut/`, rompe al menos 12 reglas distintas de esta tarea, una por una, y comprueba que alguna
+prueba falle con cada una. Agrega las pruebas que falten, borra `build/mut/` y pon la lista de los
+cambios en tu resumen.
+
+## Entrega
+- Un commit en la rama actual, solo con los archivos de esta tarea.
+- Sin push, sin cambiar de rama y sin tocar `main`. `git status --short` queda vacío.
+- Todas las pruebas que ya existían siguen pasando.
+- En el resumen, di qué no se corrió y cualquier parte ambigua, con la lectura que elegiste.
