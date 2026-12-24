@@ -13,3 +13,4 @@ que él responda.
 | [D6](0006-lineas-malformadas-sec.md) | Regla A/B/C para las líneas malformadas de la SEC | aprobada 2026-12-23 |
 | [D7](0007-banco-de-pruebas.md) | Banco de pruebas: tipos de pregunta, tamaño, respuesta exacta, acierto y pre-registro | aprobada 2026-12-23 |
 | [D8](0008-especificacion-del-banco.md) | Especificación del banco: cuentas, cálculos, selección, sin respuesta, formato y reparto del trabajo | aprobada 2026-12-23 |
+| [D9](0009-generacion-del-banco.md) | Generación del banco: filtro de calidad, reparto, sin pistas, selección, archivos y entrega | aprobada 2026-12-23 |

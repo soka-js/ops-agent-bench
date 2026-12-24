@@ -1,5 +1,6 @@
 data/raw/
 data/tmp/
+build/
 __pycache__/
 .pytest_cache/
 .venv/
