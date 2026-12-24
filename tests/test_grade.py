@@ -2064,6 +2064,31 @@ class TestWilsonAndMcNemar:
         assert "p: 1.0000" in out_mix
         assert "No difference can be claimed" in out_mix
 
+    def test_compare_counts_every_kind_of_miss_as_discordant(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Arrange: Beta misses 5 questions, one per kind of miss; Alpha misses 4 others
+        misses = ["wrong", "bad_format", "missing", "gave_up", "invented"]
+        only_a = [(f"a{i}", "correct", miss) for i, miss in enumerate(misses)]
+        only_b = [(f"b{i}", miss, "correct") for i, miss in enumerate(misses[1:])]
+        both_miss = [("c0", "gave_up", "invented")]
+        rows = [*only_a, *only_b, *both_miss]
+        dir_a = self._write_graded_dir(
+            tmp_path / "kinds_a", "Alpha", "dev", [(qid, a) for qid, a, _ in rows]
+        )
+        dir_b = self._write_graded_dir(
+            tmp_path / "kinds_b", "Beta", "dev", [(qid, b) for qid, _, b in rows]
+        )
+
+        # Act
+        code = grade.main(["compare", str(dir_a), str(dir_b)])
+        text = capsys.readouterr().out
+
+        # Assert
+        assert code == 0
+        assert "only_a: 5" in text
+        assert "only_b: 4" in text
+
 
 class TestOrderDetailsAndAllAccounts:
     def test_graded_jsonl_preserves_non_alphabetical_answers_order_and_counts_details(
