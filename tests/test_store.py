@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -533,6 +534,23 @@ def test_output_outside_build_still_cleans_build_temp_dir(tmp_path: Path) -> Non
     assert list((root / "build").iterdir()) == []
 
 
+def test_temp_dir_is_created_inside_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = build_synthetic_repo(tmp_path)
+    parents: list[Path] = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def recording_mkdtemp(*args: object, **kwargs: object) -> str:
+        created = real_mkdtemp(*args, **kwargs)
+        parents.append(Path(created).resolve().parent)
+        return created
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
+    assert store.main(["--out", str(root / "build" / "store.duckdb")], root=root) == 0
+    assert parents == [(root / "build").resolve()]
+
+
 def test_broken_sec_quotes_stop_and_clean_temp_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -578,6 +596,36 @@ def test_respects_delimiter_and_encoding_from_sources_toml(tmp_path: Path) -> No
     with duckdb.connect(str(out), read_only=True) as con:
         assert con.execute("SELECT count(*) FROM cvm_line").fetchone()[0] == 20
         assert con.execute("SELECT count(*) FROM sec_sub").fetchone()[0] == 2
+
+
+def test_encoding_of_each_source_comes_from_sources_toml(tmp_path: Path) -> None:
+    # Swapped on purpose: the real config has CVM in latin-1 and SEC in utf-8.
+    swapped = (
+        MINIMAL_SOURCES_TOML
+        .replace('encoding = "latin-1"', 'encoding = "CVM"')
+        .replace('encoding = "utf-8"', 'encoding = "latin-1"')
+        .replace('encoding = "CVM"', 'encoding = "utf-8"')
+    )
+    assert swapped != MINIMAL_SOURCES_TOML
+    sub_lines = [
+        "\t".join(SEC_SUB_HEADER),
+        "0001-26-000001\t123\tCAFÉ CORP\t1000\t10-K\t20251231\t2025\tFY\t20260226\t2026-02-26\t0\t1\t1",
+    ]
+    root = build_synthetic_repo(
+        tmp_path,
+        sources_toml=swapped,
+        sec_sub_lines=sub_lines,
+        encoding_cvm="utf-8",
+        encoding_sec="latin-1",
+    )
+    out = root / "build" / "store.duckdb"
+
+    assert store.main(["--out", str(out)], root=root) == 0
+    with duckdb.connect(str(out), read_only=True) as con:
+        assert con.execute("SELECT DISTINCT DENOM_CIA FROM cvm_line").fetchall() == [
+            (' EMPRESA "AÇÚCAR" S.A. ',)
+        ]
+        assert con.execute("SELECT name FROM sec_sub").fetchall() == [("CAFÉ CORP",)]
 
 
 def test_missing_required_column_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

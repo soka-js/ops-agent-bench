@@ -22,11 +22,13 @@ Crea solo `scripts/baseline.py` y `tests/test_baseline.py`.
 ```
 scripts/baseline.py --system floor --split dev --store build/store.duckdb --out build/baseline/floor-dev.jsonl
 scripts/baseline.py --system lexical --split dev --store build/store.duckdb --out build/baseline/lexical-dev.jsonl
+scripts/baseline.py --system lexical --no-glossary --split dev --store build/store.duckdb --out build/baseline/lexical-no-glossary-dev.jsonl
 ```
 - Lee solo `benchmark/v1/<split>/questions.jsonl`. **No abre `answers.jsonl` ni `inputs/`.**
 - Escribe el JSONL que recibe `grade.py`: `id` y `response`, con el JSON del ADR 0008 (F5) como texto.
 - Con `--split exam` y sin `--confirm-exam` se niega. **No lo corras con el examen.**
 - Dos corridas dan los mismos bytes. Si `--out` existe, se detiene.
+- `--no-glossary` apaga el glosario y nada más: mismos pesos, mismo umbral. Con `floor`, se niega.
 
 ## `floor`
 Siempre `no_answer`, sin consultar nada.
@@ -56,17 +58,19 @@ Llena `evidence` con las cuentas que usó.
 ## Ajuste
 Puedes calificar con `grade.py` sobre `dev` todas las veces que quieras y ajustar pesos, glosario y
 umbral. **No hay meta de puntaje.** Un resultado bajo es un resultado válido: no fuerces la solución.
-En el resumen, di cuántas veces ajustaste, el resultado final de `dev` por tipo y fuente, y qué clase
-de preguntas no puede resolver y por qué.
+Ajusta solo la versión con glosario; la otra se mide una vez, al final, con lo que haya quedado.
+En el resumen, di cuántas veces ajustaste, el resultado final de `dev` por tipo y fuente **con y sin
+glosario**, y qué clase de preguntas no puede resolver y por qué.
 
 ## Criterios de éxito
 1. `floor` acierta exactamente 10 de 40 en `dev`.
-2. `lexical` no tiene ninguna respuesta con mal formato ni faltante.
+2. `lexical`, con y sin glosario, no tiene ninguna respuesta con mal formato ni faltante.
 3. Dos corridas de cada una dan los mismos bytes.
 
 ## Pruebas
 Con herramientas simuladas y datos inventados: cada paso por separado, la escala, el umbral, el caso
-sin fila, una comparación, un cociente y que no se abre `answers.jsonl`.
+sin fila, una comparación, un cociente, que `--no-glossary` no usa el glosario y que no se abre
+`answers.jsonl`.
 
 ## Calidad de las pruebas
 La vez anterior, 9 de 10 errores puestos a propósito pasaron sin que las pruebas los notaran. Esta vez

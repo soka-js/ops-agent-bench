@@ -86,10 +86,9 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - [ ] 4. Evaluación del agente contra la línea base.
 - [ ] 5. Publicación (README, resultados, demo).
 
-## Estado (2026-12-23)
+## Estado (2026-12-24)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- Pruebas en Windows (Python 3.14.7): 64 de 64 en verde.
 - Repo git local en `main`, sin remoto.
 - Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md),
   [ADR 0008](docs/adr/0008-especificacion-del-banco.md) y
@@ -98,6 +97,10 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   un cambio crea `v2`. `tests/test_benchmark_v1.py` fija los SHA-256 y lo reconstruye.
 - La respuesta exacta tiene dos cálculos independientes, `scripts/calc.py` (Antigravity) y
   `scripts/calc_sql.py` (Claude Code). Coinciden en 4.620 empresas y 49.417 valores.
+- **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)).
+- Almacén y herramientas en la rama `herramientas`: `scripts/store.py` y `scripts/tools.py`
+  ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
+- El examen no se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
 - El agente y la línea base solo pueden ver `questions.jsonl`. Nada que corra un agente debe
   tener acceso al resto de `benchmark/`.
 - DuckDB 2.0.1 instalado en `.venv`: primera dependencia del proyecto.
@@ -106,6 +109,6 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Meta 1. Falta el calificador: el programa que aplica el criterio de acierto (E5) a las respuestas
-de un agente. Claude trae desde el chat sus reglas para que SOKA las apruebe. Va antes de correr
-la línea base o cualquier agente, porque el criterio también se pre-registra (E6).
+Tarea 14: cerrar las herramientas, y después la línea base (tarea 12) y el ciclo del agente con un
+modelo simulado (tarea 13). Falta que SOKA decida el proveedor, el modelo, el presupuesto y dónde vive
+la llave. El examen no se corre antes de eso.
