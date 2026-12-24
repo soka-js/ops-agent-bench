@@ -63,7 +63,9 @@ def load_manifest(root):
 
 def save_manifest(root, manifest):
     tmp = root / "data" / "tmp" / "manifest.json"
-    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # newline: without it, Python writes CRLF on Windows.
+    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                   encoding="utf-8", newline="\n")
     os.replace(tmp, root / "data" / "manifest.json")
 
 

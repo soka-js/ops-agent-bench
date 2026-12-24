@@ -71,6 +71,12 @@ def test_good_file_is_frozen_and_verifies(repo):
     assert run(root, "verify") == 0
 
 
+def test_manifest_is_lf_on_every_system(repo):
+    root, _, _ = repo
+    assert run(root, "download", "--confirm") == 0
+    assert b"\r" not in (root / "data" / "manifest.json").read_bytes()
+
+
 def test_download_without_confirm_writes_nothing(repo, capsys):
     root, _, _ = repo
     assert run(root, "download") == 1

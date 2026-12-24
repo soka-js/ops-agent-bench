@@ -11,3 +11,4 @@ que él responda.
 | [D4](0004-excluir-empresas-con-filas-repetidas.md) | Excluir del banco de pruebas a las empresas con filas repetidas | aprobada 2026-12-23 |
 | [D5](0005-codigo-y-readme-en-ingles.md) | Código y README en inglés | aprobada 2026-12-23 |
 | [D6](0006-lineas-malformadas-sec.md) | Regla A/B/C para las líneas malformadas de la SEC | aprobada 2026-12-23 |
+| [D7](0007-banco-de-pruebas.md) | Banco de pruebas: tipos de pregunta, tamaño, respuesta exacta, acierto y pre-registro | aprobada 2026-12-23 |

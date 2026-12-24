@@ -89,9 +89,11 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 ## Estado (2026-12-23)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- Pruebas en Windows (Python 3.14.7): 20 de 20 en verde.
+- Pruebas en Windows (Python 3.14.7): 21 de 21 en verde.
+- Repo git local en `main`, sin remoto.
+- Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md).
 
 ## Siguiente paso
-Meta 1. Claude trae desde el chat las opciones del ADR del banco de pruebas (tipos de
-pregunta, cálculo de la respuesta exacta y criterio de acierto). No se implementa ni se
-delega nada hasta que SOKA apruebe ese ADR.
+Meta 1. Claude trae desde el chat la lista de cuentas, las plantillas de preguntas y el
+formato de respuesta. Cuando SOKA los apruebe, llega la tarea que construye el banco, con
+qué parte va por el carril de Antigravity.
