@@ -24,5 +24,4 @@ programa que generó las respuestas, y no diría nada sobre automatizar una tare
   automatización genérica.
 
 ## Estado
-provisional: la decidió Claude el 2026-12-24, con permiso de SOKA para avanzar en su ausencia. Falta
-su aprobación.
+aprobada 2026-12-24
