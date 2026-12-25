@@ -103,7 +103,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
 - **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
   las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)).
-- **Ciclo del agente** en la rama `agente`: `scripts/agent.py`, con un modelo simulado
+- **Ciclo del agente** en `main`: `scripts/agent.py`, con un modelo simulado
   ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)).
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
@@ -117,6 +117,5 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Tarea 17: cerrar el ciclo del agente. Falta que SOKA decida si se hace un banco `v2` con preguntas
-redactadas de otra forma y, después, el proveedor, el modelo, el presupuesto y dónde vive la llave. El
-examen no se corre antes de eso.
+Falta que SOKA decida si se hace un banco `v2` con preguntas redactadas de otra forma y, después, el
+proveedor, el modelo, el presupuesto y dónde vive la llave. El examen no se corre antes de eso.

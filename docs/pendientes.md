@@ -42,18 +42,19 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - Las claves `"\ud83d\ude00"`, como dos caracteres sueltos, y el emoji se escriben igual: la corrida termina y luego no
   se puede retomar. Leídas de un JSON son una sola clave.
 
+### P16. Ninguna prueba nota si la descripción de `get_values` deja de decir que las filas de la SEC traen `source_id`
+- **Dónde:** `tests/test_tools.py`, `test_tools_definitions_and_accurate_neutral_descriptions`. Pasa también con el
+  `tools.py` anterior, porque la palabra ya estaba en la parte de la CVM. Que las filas lo traigan sí se prueba.
+
+### P17. `store.py` no nota una columna `SOURCE_ID`, en mayúsculas, en `sub.txt`
+- **Caso:** el almacén se construye y queda con una columna de más. `source_id` sigue siendo correcto. Solo pasaría con
+  un ZIP nuevo de la SEC que cambie el formato.
+
 ## Antes de la primera corrida con un modelo real
 
-### P11. Un agente no puede saber el nombre de la fuente de la SEC
-- **Dónde:** `scripts/grade.py` pide `sec-fsds-2026q1` en la evidencia. Ni el prompt ni las herramientas lo dicen: las
-  filas de la CVM traen `source_id` y las de la SEC no.
-- **Caso:** las respuestas de `lexical` con `sec` como fuente siguen en 40 de 40 aciertos, pero su evidencia baja de 30
-  de 30 a 15 de 30.
-- El acierto no cambia. La medida de evidencia saldría mal para cualquier agente.
-
-### P14. Una respuesta con los tokens en `null` detiene la corrida sin dejar un `error`
-- **Dónde:** `scripts/agent.py`, `_call_model_with_retry` revisa el texto y las herramientas pedidas, no `usage`.
-- **Caso:** con `Usage(None, None)` da `TypeError`, no se guarda la respuesta y `run.json` queda con `steps: 1` sin ese
-  evento. La corrida se puede retomar.
-- **Por qué no detiene hoy:** solo código de Python crea un `Usage`. Cuando exista el adaptador de un proveedor, un
-  `null` en su JSON podría llegar hasta aquí: el adaptador tiene que revisarlo.
+### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
+- **Dónde:** `scripts/agent.py`, `_validate_usage`.
+- **Caso:** con `Usage(900, None)` la corrida se detiene y deja un `error`, pero los 900 no quedan en ningún archivo ni
+  en la suma.
+- **Por qué no detiene hoy:** solo código de Python crea un `Usage`. Con un proveedor real, haría que el costo saliera
+  más bajo de lo que fue.
