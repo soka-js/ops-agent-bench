@@ -99,8 +99,13 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - La respuesta exacta tiene dos cálculos independientes, `scripts/calc.py` (Antigravity) y
   `scripts/calc_sql.py` (Claude Code). Coinciden en 4.620 empresas y 49.417 valores.
 - **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)).
-- Almacén y herramientas en la rama `herramientas`: `scripts/store.py` y `scripts/tools.py`
+- **Almacén y herramientas** en `main`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
+- **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
+  las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)).
+- **Ciclo del agente** en la rama `agente`: `scripts/agent.py`, con un modelo simulado
+  ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)).
+- Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
 - El examen no se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
@@ -112,6 +117,6 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Tarea 16: cerrar las herramientas, y después la línea base (tarea 12) y el ciclo del agente con un
-modelo simulado (tarea 13). Falta que SOKA decida el proveedor, el modelo, el presupuesto y dónde vive
-la llave. El examen no se corre antes de eso.
+Tarea 17: cerrar el ciclo del agente. Falta que SOKA decida si se hace un banco `v2` con preguntas
+redactadas de otra forma y, después, el proveedor, el modelo, el presupuesto y dónde vive la llave. El
+examen no se corre antes de eso.

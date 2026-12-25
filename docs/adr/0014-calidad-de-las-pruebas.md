@@ -25,7 +25,8 @@ repo, y las herramientas devolvieron exactamente lo mismo.
 - **N5. Qué detiene una etapa.** Un error real la detiene si da un dato, una respuesta o un puntaje
   incorrecto; si calla un error o deja un archivo a medias; si abre las respuestas o el examen; o si
   pierde parte del registro de una corrida. Los demás se anotan en `docs/pendientes.md`, con el caso que los
-  muestra, y no la detienen. Se agregó después de que la tarea 15 se detuviera por un tipo de excepción
+  muestra, y no la detienen. También se anota lo que solo pasa con dos fallos seguidos, o con algo que solo
+  puede causar código de Python y nunca un JSON. Se agregó después de que la tarea 15 se detuviera por un tipo de excepción
   equivocado que ningún modelo puede provocar.
 
 ## Alternativa

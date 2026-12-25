@@ -10,10 +10,12 @@ SOKA. El resto se puede construir y probar sin llamar a ningún modelo.
 - **M2. Interfaz de modelo.** El ciclo no sabe qué proveedor hay detrás. Por ahora solo existe un
   modelo simulado, para las pruebas.
 - **M3. Registro completo.** Cada corrida guarda su configuración, cada mensaje, cada llamada, los
-  tokens, el tiempo y el SHA-256 del prompt.
+  tokens, el tiempo y el SHA-256 del prompt. El error que detiene una corrida también se guarda, como un
+  hecho de tipo `error`.
 - **M4. El prompt es un archivo** versionado en `prompts/`. No menciona las trampas conocidas de los
   datos.
-- **M5. Se puede retomar** una corrida cortada sin repetir lo respondido.
+- **M5. Se puede retomar** una corrida cortada sin repetir lo respondido. `run.json` guarda en `resumed` cada
+  vez que se retomó y con qué código. Si cambia `max_steps`, se niega.
 
 ## Alternativa
 - **M1.** Un framework de agentes.
