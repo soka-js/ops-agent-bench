@@ -79,6 +79,33 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
   respuestas del examen, y `.gitignore` solo cubre `build/`.
 - **Por qué no detiene:** `--out` no se crea, así que nada parece bueno, y todas las corridas escriben en `build/`.
 
+### P23. `check_questions_v2.py` busca el nombre como parte del texto, no como palabra entera
+- **Caso:** con `VERICEL CORP`, la pregunta puede decir `Vericel Corporation` y no sale `name`. Igual con `RAIA S.A.` dentro
+  de `ULTRARAIA S.A.`.
+- **Por qué no detiene:** `reading` compara los nombres completos, y ahí sale `companies` si el lector copia lo que dice la
+  pregunta. En las 60 de ajuste no pasó.
+
+### P24. Otras formas de escribir lo mismo que las comprobaciones de texto no notan
+- **`start`:** la puntuación queda pegada a la palabra: `now:`, `now -` y `now;` cuentan como inicios distintos.
+- **`company_id` en `D`:** no nota un CNPJ sin puntos, un CIK con ceros a la izquierda ni `CNPJs`. En `D` el encargo no trae el
+  número.
+- **`month`:** `30Jun2025` se marca aunque está bien, y `May I have` cuenta como el mes de mayo. Hoy todos los cierres son
+  el 31 de diciembre.
+- **`iso_date` y `phrase`:** no notan `2025/12/31`, una raya en vez de guion, ni un espacio invisible dentro de la frase.
+- **Por qué no detiene:** siguen la letra de la tarea 20 y ninguna cambia una respuesta.
+
+### P25. Un carácter sustituto suelto (`\ud800`) en un id o un nombre da un error de Python en vez de `FAIL`
+- **Dónde:** `scripts/build_briefs_v2.py` y `scripts/check_questions_v2.py`, al escribir.
+- **Por qué no detiene:** el error se ve, no queda `--out` ni un temporal, y no muestra contenido.
+
+### P26. Quien escribe y quien lee las preguntas reciben las reglas del repo, aunque trabajen en una carpeta aparte
+- **Quien escribe:** Antigravity, también con `-Proyecto` en `build/redaccion_v2/`. Se deduce, la bitácora no lo dice: antes de
+  abrir otra cosa que su tarea buscó `docs/adr/0007` y `0008`, los dos que `AGENTS.md` nombra como especificación. Los buscó
+  dentro de su carpeta y no existían. No abrió nada fuera de ella.
+- **Quien lee:** a un subagente de Claude Code le llega solo el `CLAUDE.md`, con el nombre del repo. Está en su registro.
+- **Por qué no detiene:** ninguno de los dos archivos trae encargos, preguntas ni respuestas. Decidir antes de escribir las de
+  examen si se acepta o se corren desde una carpeta que no los cargue.
+
 ## Antes de la primera corrida con un modelo real
 
 ### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
