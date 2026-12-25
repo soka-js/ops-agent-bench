@@ -537,3 +537,71 @@ reason = "Another check gives the same result: run_dir.exists() already refuses 
 ids = [
   "cedbac466d",  # agent.py _init_run_state: flip | False -> True
 ]
+
+[[accepted]]
+reason = "Order of scanning independent CVM tables or checking required column names does not affect the result, because metrics are stored by key and output rows are sorted as text."
+ids = [
+  "d4a2d16f0d",  # restated.py module: swap order | ("BPA", BPA_ACCOUNTS, False), ("BPP", CVM_BPP_ACCOUNTS, False) -> ("BPP", CVM_BPP_ACCOUNTS, False), ("BPA", BPA_ACCOUNTS, False)
+  "12cad32459",  # restated.py module: swap order | ("BPP", CVM_BPP_ACCOUNTS, False), ("DRE", CVM_DRE_ACCOUNTS, True) -> ("DRE", CVM_DRE_ACCOUNTS, True), ("BPP", CVM_BPP_ACCOUNTS, False)
+  "83c2ee5d0a",  # restated.py _scan_table: swap order | "CNPJ_CIA", "DT_REFER" -> "DT_REFER", "CNPJ_CIA"
+  "2d0da38420",  # restated.py _scan_table: swap order | "DT_REFER", "ESCALA_MOEDA" -> "ESCALA_MOEDA", "DT_REFER"
+  "cdedb9c87c",  # restated.py _scan_table: swap order | "ESCALA_MOEDA", "ORDEM_EXERC" -> "ORDEM_EXERC", "ESCALA_MOEDA"
+  "100ed0841c",  # restated.py _scan_table: swap order | "ORDEM_EXERC", "DT_FIM_EXERC" -> "DT_FIM_EXERC", "ORDEM_EXERC"
+  "ad7a20067a",  # restated.py _scan_table: swap order | "DT_FIM_EXERC", "CD_CONTA" -> "CD_CONTA", "DT_FIM_EXERC"
+  "c77260540c",  # restated.py _scan_table: swap order | "CD_CONTA", "DS_CONTA" -> "DS_CONTA", "CD_CONTA"
+  "60159939c4",  # restated.py _scan_table: swap order | "DS_CONTA", "VL_CONTA" -> "VL_CONTA", "DS_CONTA"
+  "b9a2d9ce5f",  # restated.py _scan_table: swap order | "VL_CONTA", *(("DT_INI_EXERC",) if require_12m else ()) -> *(("DT_INI_EXERC",) if require_12m else ()), "VL_CONTA"
+]
+
+[[accepted]]
+reason = "Equivalent in Python or CLI help/error text: encoding name normalization ('utf-8~' maps to utf_8), error line numbers, argparse help text, and except tuple order."
+ids = [
+  "418ad90ab4",  # restated.py load_eligible_cvm_companies: other text | "utf-8" -> 'utf-8~'
+  "9f1ae1f810",  # restated.py run_restated: other text | "utf-8" -> 'utf-8~'
+  "c9fd4a4caf",  # restated.py main: other text | "Output directory for restated.csv" -> 'Output directory for restated.csv~'
+  "5a0a0bd5fe",  # restated.py main: swap order | RestatedError, CalcError -> CalcError, RestatedError
+  "0c4d23b007",  # restated.py main: swap order | CalcError, DataError -> DataError, CalcError
+  "8368fcda64",  # restated.py main: swap order | DataError, OSError -> OSError, DataError
+  "632d56f4ba",  # restated.py main: swap order | OSError, zipfile.BadZipFile -> zipfile.BadZipFile, OSError
+  "f7a26f0262",  # build_specs_v2.py load_restated_data: other text | "utf-8" -> 'utf-8~'
+  "3e0c514f63",  # build_specs_v2.py load_restated_data: minus one | 2 -> 1
+  "8569abe357",  # build_specs_v2.py load_restated_data: plus one | 2 -> 3
+  "13059f6b72",  # build_specs_v2.py _write_jsonl: other text | "utf-8" -> 'utf-8~'
+  "ab7778d4c5",  # build_specs_v2.py main: other text | "Build deterministic v2 benchmark specs and answers." -> 'Build deterministic v2 benchmark specs and answers.~'
+  "842f958353",  # build_specs_v2.py main: other text | "Directory with companies.csv and facts.csv" -> 'Directory with companies.csv and facts.csv~'
+  "4e33f481c9",  # build_specs_v2.py main: other text | "Path to restated.csv" -> 'Path to restated.csv~'
+  "eaa771c422",  # build_specs_v2.py main: other text | "Output directory (must not exist)" -> 'Output directory (must not exist)~'
+  "4b8f64989d",  # build_specs_v2.py main: swap order | SpecsError, BenchmarkError -> BenchmarkError, SpecsError
+  "7c0711636f",  # build_specs_v2.py main: swap order | BenchmarkError, CalcError -> CalcError, BenchmarkError
+  "addad92b47",  # build_specs_v2.py main: swap order | CalcError, OSError -> OSError, CalcError
+]
+
+[[accepted]]
+reason = "Mathematically identical: for offset in {0, 2}, (i + offset) % 4 == (i - offset) % 4 because 2 == -2 (mod 4); and val is never 0 after has_nonzero_metric, so val < 0 and val <= 0 are identical."
+ids = [
+  "7182ef796d",  # build_specs_v2.py count_target: arithmetic | + -> -
+  "ef43a6baa5",  # build_specs_v2.py pick_count: comparison | < -> <=
+]
+
+[[accepted]]
+reason = "Order-independent before deterministic sorting or across disjoint keys: companies and items are sorted by SHA-256 afterwards, sec and cvm keys in used are disjoint, and exam/dev outputs are independent."
+ids = [
+  "f838a783a3",  # build_specs_v2.py pick_trap: swap order | top_comp, *peer_group -> *peer_group, top_comp
+  "90d4ebb95a",  # build_specs_v2.py pick_count: swap order | *negatives[:target], *positives[:needed_pos] -> *positives[:needed_pos], *negatives[:target]
+  "ec1564d72e",  # build_specs_v2.py pick_cross: swap order | sec_avail[2 * j], sec_avail[2 * j + 1] -> sec_avail[2 * j + 1], sec_avail[2 * j]
+  "a95e74e1e6",  # build_specs_v2.py pick_cross: swap order | sec_avail[2 * j + 1], cvm_avail[2 * j] -> cvm_avail[2 * j], sec_avail[2 * j + 1]
+  "71e0ad4bbd",  # build_specs_v2.py pick_cross: swap order | cvm_avail[2 * j], cvm_avail[2 * j + 1] -> cvm_avail[2 * j + 1], cvm_avail[2 * j]
+  "70edfd4613",  # build_specs_v2.py generate_block_r: swap order | "exam", "dev" -> "dev", "exam"
+  "ab19dcec08",  # build_specs_v2.py generate_block_d: swap order | "sec", "cvm" -> "cvm", "sec"
+  "f260351722",  # build_specs_v2.py generate_block_d: swap order | "sec", "cvm" -> "cvm", "sec"
+  "464b363159",  # build_specs_v2.py generate_block_d: swap order | "sec", "cvm" -> "cvm", "sec"
+  "6b4b7d3b52",  # build_specs_v2.py generate_block_d: swap order | "sec", "cvm" -> "cvm", "sec"
+  "1361580b01",  # build_specs_v2.py build_specs: swap order | "exam", "dev" -> "dev", "exam"
+  "1e708a5ae2",  # build_specs_v2.py build_specs: swap order | *block_r[split], *block_d[split] -> *block_d[split], *block_r[split]
+]
+
+[[accepted]]
+reason = "Another check gives the same result: out_dir.exists() already refuses an existing output directory at the start of build_specs."
+ids = [
+  "01a63ca0cf",  # build_specs_v2.py build_specs: flip | False -> True
+]
