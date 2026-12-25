@@ -112,6 +112,22 @@ def _sanitize_json_value(value: Any) -> Any:
     return value
 
 
+def _validate_token_count(field: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{field} must be int, got {type(value).__name__}")
+    if value < 0:
+        raise ValueError(f"{field} must be >= 0, got {value}")
+    return value
+
+
+def _validate_usage(usage: Any) -> models.Usage:
+    if not isinstance(usage, models.Usage):
+        raise TypeError(f"usage must be Usage, got {type(usage).__name__}")
+    _validate_token_count("input_tokens", usage.input_tokens)
+    _validate_token_count("output_tokens", usage.output_tokens)
+    return usage
+
+
 def _sanitize_reply(reply: models.ModelReply) -> models.ModelReply:
     sanitized_calls = tuple(
         models.ToolCall(
@@ -524,7 +540,9 @@ def _call_model_with_retry(
             raise
 
         elapsed_ms = _elapsed_ms(clock, t0)
+        valid_usage: models.Usage | None = None
         try:
+            valid_usage = _validate_usage(raw_reply.usage)
             reply = _sanitize_reply(raw_reply)
             serialized_calls = [
                 {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
@@ -548,7 +566,7 @@ def _call_model_with_retry(
                     "tool_calls": requested_tools,
                 },
                 ms=elapsed_ms,
-                usage=raw_reply.usage,
+                usage=valid_usage,
             )
             raise
         recorder.record_event(

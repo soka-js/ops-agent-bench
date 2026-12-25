@@ -111,7 +111,8 @@ TOOLS: list[dict[str, Any]] = [
             "more rows remain after the returned rows). "
             "An optional offset (integer >= 0, default 0) skips that many rows in the same order "
             "before returning up to 50 rows. "
-            "Each SEC row contains: filing_id (SEC accession number adsh); version (taxonomy version "
+            "Each SEC row contains: source_id (SEC archive identifier); filing_id (SEC accession "
+            "number adsh); version (taxonomy version "
             "such as 'us-gaap/2025' or 'ifrs/2025', or a filing accession number); period (fact end "
             "date ddate in YYYY-MM-DD format); quarters (number of quarters covered by the value as "
             "text; '0' represents a point-in-time date); unit (unit of measure uom such as 'USD', "
@@ -592,7 +593,7 @@ class Toolbox:
             return total, []
         rows = self._con.execute(
             """
-            SELECT n.adsh, n.version, n.ddate, n.qtrs, n.uom, n.segments, n.coreg, n.value
+            SELECT s.source_id, n.adsh, n.version, n.ddate, n.qtrs, n.uom, n.segments, n.coreg, n.value
             FROM sec_num n
             JOIN sec_sub s ON n.adsh = s.adsh
             WHERE s.cik = ? AND n.tag = ?
@@ -603,6 +604,7 @@ class Toolbox:
         ).fetchall()
         values = [
             {
+                "source_id": source_id,
                 "filing_id": adsh,
                 "version": version,
                 "period": _format_sec_date(ddate),
@@ -612,7 +614,7 @@ class Toolbox:
                 "coreg": coreg,
                 "value": value,
             }
-            for adsh, version, ddate, qtrs, uom, segments, coreg, value in rows
+            for source_id, adsh, version, ddate, qtrs, uom, segments, coreg, value in rows
         ]
         return total, values
 

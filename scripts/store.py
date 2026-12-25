@@ -192,9 +192,17 @@ def _load_sec_tables(
             )
             try:
                 read_clause = _build_read_csv_clause(header, source)
+                if table_name == "sec_sub":
+                    if "source_id" in header:
+                        raise StoreError(f"{member}: unexpected column 'source_id'")
+                    select_expr = "? AS source_id, *"
+                    params = [file_cfg["id"], str(extracted)]
+                else:
+                    select_expr = "*"
+                    params = [str(extracted)]
                 con.execute(
-                    f"CREATE TABLE {_sql_ident(table_name)} AS SELECT * FROM {read_clause}",
-                    [str(extracted)],
+                    f"CREATE TABLE {_sql_ident(table_name)} AS SELECT {select_expr} FROM {read_clause}",
+                    params,
                 )
             except duckdb.Error as exc:
                 raise StoreError(f"{member}: failed to load into {table_name}: {exc}") from exc

@@ -338,17 +338,17 @@ def test_build_store_preserves_exact_text_schema_and_all_20_cvm_files(tmp_path: 
                 nulls = con.execute(f'SELECT count(*) FROM {table} WHERE "{col[0]}" IS NULL').fetchone()[0]
                 assert nulls == 0, f"Found NULL in {table}.{col[0]}"
 
-        # Exact column list preserved in sec_sub (including extra column countryba from sub.txt)
+        # Exact column list preserved in sec_sub (source_id from sources.toml + sub.txt columns)
         sub_cols = [c[0] for c in con.execute("DESCRIBE sec_sub").fetchall()]
-        assert sub_cols == [*SEC_SUB_HEADER, "countryba"]
+        assert sub_cols == ["source_id", *SEC_SUB_HEADER, "countryba"]
 
         # Leading/trailing spaces, leading zeros, literal "NULL", empty strings preserved verbatim
         sub_rows = con.execute(
-            "SELECT adsh, cik, name, period, fy, countryba FROM sec_sub ORDER BY adsh"
+            "SELECT source_id, adsh, cik, name, period, fy, countryba FROM sec_sub ORDER BY adsh"
         ).fetchall()
         assert sub_rows == [
-            ("0001-26-000001", "00123", " ALPHA CORP ", "20251231", "2025", "US"),
-            ("0001-26-000002", "99999", "NULL", "", "", ""),
+            ("sec-fsds-2026q1", "0001-26-000001", "00123", " ALPHA CORP ", "20251231", "2025", "US"),
+            ("sec-fsds-2026q1", "0001-26-000002", "99999", "NULL", "", "", ""),
         ]
 
         # SEC quotes + leading/trailing spaces + trailing decimal zeros preserved verbatim
@@ -680,3 +680,34 @@ def test_extra_unknown_cvm_column_stops_with_error(
     assert "EXTRA_COL" in capsys.readouterr().err
     assert not out.exists()
     assert not list((root / "build").iterdir()) if (root / "build").exists() else True
+
+
+
+def test_sec_sub_source_id_comes_from_sources_toml_and_rejects_duplicate_col(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    custom_id = "sec-custom-2027q2"
+    custom_toml = MINIMAL_SOURCES_TOML.replace("sec-fsds-2026q1", custom_id)
+    root = build_synthetic_repo(tmp_path / "custom", sources_toml=custom_toml)
+    manifest_path = root / "data" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest[custom_id] = manifest.pop("sec-fsds-2026q1")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    out = root / "build" / "store.duckdb"
+    assert store.main(["--out", str(out)], root=root) == 0
+    with duckdb.connect(str(out), read_only=True) as con:
+        assert con.execute("SELECT DISTINCT source_id FROM sec_sub").fetchall() == [(custom_id,)]
+        assert "source_id" not in [c[0] for c in con.execute("DESCRIBE sec_num").fetchall()]
+        assert "source_id" not in [c[0] for c in con.execute("DESCRIBE sec_tag").fetchall()]
+
+    # sub.txt already containing a source_id column stops loudly
+    dup_sub = [
+        "\t".join([*SEC_SUB_HEADER, "source_id"]),
+        "0001-26-000001\t123\tALPHA\t1000\t10-K\t20251231\t2025\tFY\t20260226\t2026-02-26\t0\t1\t1\tx",
+    ]
+    root2 = build_synthetic_repo(tmp_path / "dup", sec_sub_lines=dup_sub)
+    out2 = root2 / "build" / "store.duckdb"
+    assert store.main(["--out", str(out2)], root=root2) == 1
+    assert "source_id" in capsys.readouterr().err
+    assert not out2.exists()

@@ -4,7 +4,7 @@ Respond with a single JSON object and nothing else (no markdown fences or extra 
 - "status": either "answered" or "no_answer".
 - "value": a numeric string in full currency units for monetary amounts, or a decimal string for ratios and proportions (for instance "0.1525", not a percentage). Set to null when answering with a company identifier or when status is "no_answer".
 - "company": the winning company identifier string (CIK or CNPJ) when the question asks to choose a company, or null otherwise.
-- "evidence": a list of objects with keys "source", "account", and "period" (YYYY-MM-DD) documenting the figures used, or an empty list when status is "no_answer".
+- "evidence": a list of objects with keys "source" (the source_id of the rows used), "account", and "period" (YYYY-MM-DD) documenting the figures used, or an empty list when status is "no_answer".
 
 If the available data does not allow answering the question, respond with status "no_answer".
 

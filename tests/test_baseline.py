@@ -102,7 +102,7 @@ def _build_tiny_store(db_path: Path) -> None:
         con.execute(
             """
             CREATE TABLE sec_sub (
-                adsh VARCHAR, cik VARCHAR, name VARCHAR, sic VARCHAR,
+                source_id VARCHAR, adsh VARCHAR, cik VARCHAR, name VARCHAR, sic VARCHAR,
                 form VARCHAR, period VARCHAR, fy VARCHAR, fp VARCHAR,
                 filed VARCHAR, accepted VARCHAR, prevrpt VARCHAR,
                 detail VARCHAR, instance VARCHAR
@@ -141,7 +141,7 @@ def _build_tiny_store(db_path: Path) -> None:
         con.execute(
             """
             INSERT INTO sec_sub VALUES
-            ('0001-26-000001','1001','ACME INC','1000','10-K','20251231','2025','FY','20260220','2026-02-20','0','1','x')
+            ('sec-fsds-2026q1','0001-26-000001','1001','ACME INC','1000','10-K','20251231','2025','FY','20260220','2026-02-20','0','1','x')
             """
         )
         con.execute(

@@ -64,7 +64,7 @@ def _create_empty_store(store_path: Path) -> None:
         store_path.unlink()
     con = duckdb.connect(str(store_path))
     con.execute(
-        "CREATE TABLE sec_sub (cik VARCHAR, name VARCHAR, adsh VARCHAR, form VARCHAR, fy VARCHAR, period VARCHAR, filed VARCHAR)"
+        "CREATE TABLE sec_sub (source_id VARCHAR, cik VARCHAR, name VARCHAR, adsh VARCHAR, form VARCHAR, fy VARCHAR, period VARCHAR, filed VARCHAR)"
     )
     con.execute(
         "CREATE TABLE sec_num (adsh VARCHAR, tag VARCHAR, version VARCHAR, ddate VARCHAR, qtrs VARCHAR, uom VARCHAR, segments VARCHAR, coreg VARCHAR, value VARCHAR)"
@@ -274,6 +274,7 @@ class TestPrompt:
             statuses.add(parsed.status)
 
         assert statuses == {"answered", "no_answer"}
+        assert "source_id" in text
 
 
 # ------------------------------------------------------------------ agent loop tests
@@ -2601,3 +2602,91 @@ class TestCorrectionsRound:
         assert meta_resumed["input_tokens"] == 200
         assert meta_resumed["output_tokens"] == 50
         assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": "recovered"}]
+
+    @pytest.mark.parametrize(
+        "bad_usage,expected_exc,expected_field",
+        [
+            (models.Usage(None, None), TypeError, "input_tokens"),  # type: ignore[arg-type]
+            (models.Usage(10, None), TypeError, "output_tokens"),  # type: ignore[arg-type]
+            (models.Usage(None, 5), TypeError, "input_tokens"),  # type: ignore[arg-type]
+            (models.Usage(True, 0), TypeError, "input_tokens"),
+            (models.Usage(0, False), TypeError, "output_tokens"),
+            (models.Usage(1.5, 0), TypeError, "input_tokens"),  # type: ignore[arg-type]
+            (models.Usage("10", 0), TypeError, "input_tokens"),  # type: ignore[arg-type]
+            (models.Usage(-1, 0), ValueError, "input_tokens"),
+            (models.Usage(0, -1), ValueError, "output_tokens"),
+            (None, TypeError, "usage"),
+        ],
+    )
+    def test_p14_invalid_usage_logs_error_without_tokens_and_allows_resume(
+        self, tmp_path: Path, bad_usage: Any, expected_exc: type[BaseException], expected_field: str
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "Q1"}],
+        )
+        bad_reply = models.ModelReply(
+            text="calling tool",
+            tool_calls=(models.ToolCall("tc1", "find_company", {"query": "ACME"}),),
+            usage=bad_usage,
+        )
+        run_name = "p14-bad-usage"
+        with pytest.raises(expected_exc):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.ScriptedModel([bad_reply], name="p14-model"),
+                split="dev",
+                store_path=ws["store"],
+                name=run_name,
+                prompt_path=ws["prompt"],
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(step_s=0.05),
+                git_info_fn=_fake_git_info,
+            )
+
+        run_dir = ws["root"] / "runs" / run_name
+        events = [
+            agent._strict_json_loads(line)
+            for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(events) == 1
+        ev = events[0]
+        assert ev["kind"] == "error"
+        assert ev["question_id"] == "q1"
+        assert ev["step"] == 1
+        assert ev["ms"] == 50
+        assert "input_tokens" not in ev
+        assert "output_tokens" not in ev
+        assert ev["content"]["where"] == "model"
+        assert ev["content"]["type"] == expected_exc.__name__
+        assert ev["content"]["tool_calls"] == ["find_company"]
+        assert ev["content"]["error"].startswith(f"{expected_field} ")
+
+        meta_after_err = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        assert meta_after_err["finished_utc"] is None
+        assert meta_after_err["steps"] == 0
+        assert meta_after_err["answered"] == 0
+        assert meta_after_err["input_tokens"] == 0
+        assert meta_after_err["output_tokens"] == 0
+
+        # Run can be resumed cleanly afterwards
+        meta_resumed = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel(
+                [models.ModelReply(text="ok", tool_calls=(), usage=models.Usage(20, 5))],
+                name="p14-model",
+            ),
+            split="dev",
+            store_path=ws["store"],
+            name=run_name,
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_resumed["answered"] == 1
+        assert meta_resumed["steps"] == 1
+        assert meta_resumed["input_tokens"] == 20
+        assert meta_resumed["output_tokens"] == 5
+        assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": "ok"}]

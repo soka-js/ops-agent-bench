@@ -228,12 +228,15 @@ def test_tools_definitions_and_accurate_neutral_descriptions() -> None:
 
     gv_desc = by_name["get_values"]["description"]
     for token in (
-        "offset", "period", "quarters", "unit", "segments", "coreg", "co-registrant",
+        "source_id", "offset", "period", "quarters", "unit", "segments", "coreg", "co-registrant",
         "version", "statement", "scope", "label", "filing_period", "order",
         "ÚLTIMO", "PENÚLTIMO", "period_start", "period_end", "scale", "MIL",
         "UNIDADE", "currency", "REAL",
     ):
         assert token in gv_desc, f"get_values description missing explanation for {token!r}"
+    # K6: tools.py must not hardcode the SEC source archive id
+    tools_source = (REPO / "scripts" / "tools.py").read_text(encoding="utf-8")
+    assert "sec-fsds-2026q1" not in tools_source
 
 
 # ---- Argument and dispatch validation
@@ -627,6 +630,7 @@ def test_get_values_sec_returns_raw_rows_with_trailing_zeros_and_iso_dates(box: 
     assert res == {
         "values": [
             {
+                "source_id": "sec-fsds-2026q1",
                 "filing_id": "0001-26-000001",
                 "version": "us-gaap/2025",
                 "period": "2025-09-30",
@@ -637,6 +641,7 @@ def test_get_values_sec_returns_raw_rows_with_trailing_zeros_and_iso_dates(box: 
                 "value": "",
             },
             {
+                "source_id": "sec-fsds-2026q1",
                 "filing_id": "0001-26-000002",
                 "version": "us-gaap/2025",
                 "period": "2025-12-31",
@@ -647,6 +652,7 @@ def test_get_values_sec_returns_raw_rows_with_trailing_zeros_and_iso_dates(box: 
                 "value": "50000.0000",
             },
             {
+                "source_id": "sec-fsds-2026q1",
                 "filing_id": "0001-26-000002",
                 "version": "us-gaap/2025",
                 "period": "2025-12-31",
@@ -657,6 +663,7 @@ def test_get_values_sec_returns_raw_rows_with_trailing_zeros_and_iso_dates(box: 
                 "value": "50000.0000",
             },
             {
+                "source_id": "sec-fsds-2026q1",
                 "filing_id": "0001-26-000002",
                 "version": "us-gaap/2025",
                 "period": "2025-12-31",
@@ -667,6 +674,7 @@ def test_get_values_sec_returns_raw_rows_with_trailing_zeros_and_iso_dates(box: 
                 "value": "12000.5000",
             },
             {
+                "source_id": "sec-fsds-2026q1",
                 "filing_id": "0001-26-000002",
                 "version": "us-gaap/2025",
                 "period": "2025-12-31",
@@ -953,3 +961,38 @@ def test_toolbox_opens_read_only_and_never_modifies_store(tmp_path: Path) -> Non
 def test_toolbox_fails_loudly_on_missing_database(tmp_path: Path) -> None:
     with pytest.raises(duckdb.IOException):
         tools.Toolbox(tmp_path / "does_not_exist.duckdb")
+
+
+
+def test_k6_get_values_sec_reads_source_id_from_store_and_fails_if_column_missing(
+    tmp_path: Path,
+) -> None:
+    # 1) Custom source_id in sec_sub is returned verbatim (not hardcoded in tools.py)
+    custom_db = tmp_path / "custom_sec.duckdb"
+    con = duckdb.connect(str(custom_db))
+    con.execute("CREATE TABLE sec_sub (source_id VARCHAR, adsh VARCHAR, cik VARCHAR, name VARCHAR, form VARCHAR, fy VARCHAR, period VARCHAR, filed VARCHAR)")
+    con.execute("CREATE TABLE sec_num (adsh VARCHAR, tag VARCHAR, version VARCHAR, ddate VARCHAR, qtrs VARCHAR, uom VARCHAR, segments VARCHAR, coreg VARCHAR, value VARCHAR)")
+    con.execute("CREATE TABLE sec_tag (tag VARCHAR, version VARCHAR, tlabel VARCHAR)")
+    con.execute("CREATE TABLE cvm_line (source_id VARCHAR, statement VARCHAR, scope VARCHAR, CNPJ_CIA VARCHAR, DT_REFER VARCHAR, VERSAO VARCHAR, DENOM_CIA VARCHAR, CD_CVM VARCHAR, GRUPO_DFP VARCHAR, MOEDA VARCHAR, ESCALA_MOEDA VARCHAR, ORDEM_EXERC VARCHAR, DT_INI_EXERC VARCHAR, DT_FIM_EXERC VARCHAR, CD_CONTA VARCHAR, DS_CONTA VARCHAR, VL_CONTA VARCHAR, ST_CONTA_FIXA VARCHAR)")
+    con.execute("INSERT INTO sec_sub VALUES ('sec-custom-2027q2', 'a-1', '123', 'ACME', '10-K', '2025', '20251231', '20260201')")
+    con.execute("INSERT INTO sec_num VALUES ('a-1', 'Assets', 'us-gaap/2025', '20251231', '0', 'USD', '', '', '100')")
+    con.close()
+
+    with tools.Toolbox(custom_db) as tb:
+        res = tb.call("get_values", {"source": "sec", "company_id": "123", "account": "Assets"})
+    assert res["values"][0]["source_id"] == "sec-custom-2027q2"
+
+    # 2) Store without source_id column in sec_sub MUST fail loudly (no silent default)
+    old_db = tmp_path / "no_source_id.duckdb"
+    con2 = duckdb.connect(str(old_db))
+    con2.execute("CREATE TABLE sec_sub (adsh VARCHAR, cik VARCHAR, name VARCHAR, form VARCHAR, fy VARCHAR, period VARCHAR, filed VARCHAR)")
+    con2.execute("CREATE TABLE sec_num (adsh VARCHAR, tag VARCHAR, version VARCHAR, ddate VARCHAR, qtrs VARCHAR, uom VARCHAR, segments VARCHAR, coreg VARCHAR, value VARCHAR)")
+    con2.execute("CREATE TABLE sec_tag (tag VARCHAR, version VARCHAR, tlabel VARCHAR)")
+    con2.execute("CREATE TABLE cvm_line (source_id VARCHAR, statement VARCHAR, scope VARCHAR, CNPJ_CIA VARCHAR, DT_REFER VARCHAR, VERSAO VARCHAR, DENOM_CIA VARCHAR, CD_CVM VARCHAR, GRUPO_DFP VARCHAR, MOEDA VARCHAR, ESCALA_MOEDA VARCHAR, ORDEM_EXERC VARCHAR, DT_INI_EXERC VARCHAR, DT_FIM_EXERC VARCHAR, CD_CONTA VARCHAR, DS_CONTA VARCHAR, VL_CONTA VARCHAR, ST_CONTA_FIXA VARCHAR)")
+    con2.execute("INSERT INTO sec_sub VALUES ('a-1', '123', 'ACME', '10-K', '2025', '20251231', '20260201')")
+    con2.execute("INSERT INTO sec_num VALUES ('a-1', 'Assets', 'us-gaap/2025', '20251231', '0', 'USD', '', '', '100')")
+    con2.close()
+
+    with tools.Toolbox(old_db) as tb2:
+        with pytest.raises(duckdb.Error):
+            tb2.call("get_values", {"source": "sec", "company_id": "123", "account": "Assets"})
