@@ -1,7 +1,7 @@
 """Check v2 benchmark questions and independent reader outputs against specs.
 
 Usage:
-    .venv\\Scripts\\python.exe scripts/check_questions_v2.py text --specs FILE --questions FILE --out FILE
+    .venv\\Scripts\\python.exe scripts/check_questions_v2.py text --specs FILE --questions FILE --briefs FILE --out FILE
     .venv\\Scripts\\python.exe scripts/check_questions_v2.py reading --specs FILE --readings FILE --out FILE
 """
 from __future__ import annotations
@@ -62,6 +62,60 @@ SPEC_KEYS: frozenset[str] = frozenset(
 )
 COMPANY_KEYS: frozenset[str] = frozenset({"source", "company_id", "name"})
 QUESTION_KEYS: frozenset[str] = frozenset({"id", "question"})
+BRIEF_KEYS: frozenset[str] = frozenset(
+    {
+        "id",
+        "style",
+        "style_text",
+        "words",
+        "words_text",
+        "ask",
+        "when",
+        "companies",
+    }
+)
+WORDS_GROUPS: frozenset[str] = frozenset({"usual", "other_name", "described"})
+
+USUAL_NAMES: dict[str, tuple[str, ...]] = {
+    "total_assets": ("total assets",),
+    "total_assets_prev": ("total assets",),
+    "current_assets": ("current assets",),
+    "current_liabilities": ("current liabilities",),
+    "equity": ("equity",),
+    "cash": ("cash and cash equivalents",),
+    "net_income": ("net income",),
+    "revenue": ("revenue",),
+    "operating_cash_flow": (
+        "operating cash flow",
+        "cash from operating activities",
+        "cash flow from operating activities",
+        "cash flows from operating activities",
+        "cash provided by operating activities",
+    ),
+    "current_ratio": ("current ratio",),
+    "return_on_assets": ("return on assets", "roa"),
+    "equity_ratio": ("equity ratio",),
+    "asset_growth": ("total assets", "asset growth"),
+    "net_margin": ("net margin",),
+}
+
+DESCRIBED_TERMS: tuple[str, ...] = (
+    "asset",
+    "liability",
+    "liabilities",
+    "equity",
+    "ratio",
+    "margin",
+    "income",
+    "revenue",
+    "balance sheet",
+    "cash flow",
+    "net worth",
+    "liquidity",
+    "solvency",
+    "leverage",
+    "roa",
+)
 READING_KEYS: frozenset[str] = frozenset(
     {
         "id",
@@ -139,6 +193,8 @@ ISO_DATE_EXACT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ISO_DATE_TEXT_RE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 CIK_CNPJ_WORD_RE = re.compile(r"\b(?:cik|cnpj)\b")
 NUMBER_RE = re.compile(r"\d+")
+NON_ALNUM_RE = re.compile(r"[\W_]+")
+STEP_NUMBER_RE = re.compile(r"(?<![\w.])[1-9][.)] ")
 
 
 class CheckInputError(Exception):
@@ -321,6 +377,25 @@ def load_questions(path: Path, spec_ids: set[str]) -> dict[str, str]:
     return questions
 
 
+def load_briefs(path: Path, spec_ids: set[str]) -> dict[str, str]:
+    """Load and validate briefs JSONL against expected spec ids and words groups."""
+    briefs: dict[str, str] = {}
+    for line_no, obj in _read_jsonl_objects(path, "briefs"):
+        if set(obj) != BRIEF_KEYS:
+            raise CheckInputError(f"briefs line {line_no}: unexpected keys")
+        qid = obj["id"]
+        if not isinstance(qid, str) or not qid.strip():
+            raise CheckInputError(f"briefs line {line_no}: invalid id")
+        if qid in briefs:
+            raise CheckInputError(f"{path}:{line_no}: duplicate id")
+        words = obj["words"]
+        if not isinstance(words, str) or words not in WORDS_GROUPS:
+            raise CheckInputError(f"briefs line {line_no}: invalid words value")
+        briefs[qid] = words
+    _verify_matching_ids(spec_ids, set(briefs), "briefs")
+    return briefs
+
+
 def load_readings(path: Path, spec_ids: set[str]) -> dict[str, ReadingRecord]:
     """Load and validate readings JSONL against expected spec ids and reader enums."""
     readings: dict[str, ReadingRecord] = {}
@@ -377,7 +452,46 @@ def _has_standalone_number(text: str, number: str) -> bool:
     return re.search(rf"(?<!\d){re.escape(number)}(?!\d)", text) is not None
 
 
-def _check_single_question_text(spec: SpecRecord, question: str) -> tuple[set[str], str]:
+def _appears_in_plain(plain_padded: str, name: str) -> bool:
+    return f" {name} " in plain_padded or f" {name}s " in plain_padded
+
+
+def _spec_figures(spec: SpecRecord) -> tuple[str, ...]:
+    figures = (
+        (spec.metric,)
+        if spec.first_metric is None
+        else (spec.metric, spec.first_metric)
+    )
+    for fig in figures:
+        if fig not in USUAL_NAMES:
+            raise CheckInputError("specs: unknown metric for text check")
+    return figures
+
+
+def _has_words_problem(
+    figures: tuple[str, ...], words_group: str, plain_padded: str
+) -> bool:
+    if words_group == "usual":
+        return any(
+            not any(_appears_in_plain(plain_padded, name) for name in USUAL_NAMES[fig])
+            for fig in figures
+        )
+    has_usual = any(
+        _appears_in_plain(plain_padded, name)
+        for fig in figures
+        for name in USUAL_NAMES[fig]
+    )
+    if words_group == "other_name":
+        return has_usual
+    return has_usual or any(
+        _appears_in_plain(plain_padded, term) for term in DESCRIBED_TERMS
+    )
+
+
+def _check_single_question_text(
+    spec: SpecRecord, question: str, words_group: str
+) -> tuple[set[str], str]:
+    figures = _spec_figures(spec)
     norm_q = normalize_text(question)
     codes: set[str] = set()
     mask = norm_q
@@ -433,12 +547,20 @@ def _check_single_question_text(spec: SpecRecord, question: str) -> tuple[set[st
     if len(mask) < MIN_MASK_LENGTH or len(mask) > MAX_MASK_LENGTH:
         codes.add("length")
 
+    plain_padded = f" {NON_ALNUM_RE.sub(' ', mask)} "
+    if _has_words_problem(figures, words_group, plain_padded):
+        codes.add("words")
+    if _appears_in_plain(plain_padded, "step") or STEP_NUMBER_RE.search(mask) is not None:
+        codes.add("steps")
+
     skeleton = NUMBER_RE.sub("0", mask)
     return codes, skeleton
 
 
 def check_text_records(
-    specs: dict[str, SpecRecord], questions: dict[str, str]
+    specs: dict[str, SpecRecord],
+    questions: dict[str, str],
+    briefs: dict[str, str],
 ) -> list[dict[str, Any]]:
     """Evaluate all text rules and return sorted problem records."""
     codes_by_id: dict[str, set[str]] = {}
@@ -446,7 +568,7 @@ def check_text_records(
     prefixes: dict[str, tuple[str, ...]] = {}
 
     for qid, spec in specs.items():
-        codes, skeleton = _check_single_question_text(spec, questions[qid])
+        codes, skeleton = _check_single_question_text(spec, questions[qid], briefs[qid])
         codes_by_id[qid] = codes
         skeletons[qid] = skeleton
         prefixes[qid] = tuple(skeleton.split()[:START_WORD_COUNT])
@@ -525,13 +647,16 @@ def _write_jsonl_atomic(out_path: Path, records: list[dict[str, Any]]) -> None:
         raise
 
 
-def run_text(specs_path: Path, questions_path: Path, out_path: Path) -> tuple[int, list[dict[str, Any]]]:
+def run_text(
+    specs_path: Path, questions_path: Path, briefs_path: Path, out_path: Path
+) -> tuple[int, list[dict[str, Any]]]:
     """Validate inputs, run text checks, and write problems atomically."""
     if out_path.exists():
         raise CheckInputError(f"output file already exists: {out_path}")
     specs = load_specs(specs_path)
     questions = load_questions(questions_path, set(specs))
-    problems = check_text_records(specs, questions)
+    briefs = load_briefs(briefs_path, set(specs))
+    problems = check_text_records(specs, questions, briefs)
     _write_jsonl_atomic(out_path, problems)
     return len(specs), problems
 
@@ -556,6 +681,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_text = sub.add_parser("text", help="Check question text against specs.")
     p_text.add_argument("--specs", required=True, help="Specs JSONL file")
     p_text.add_argument("--questions", required=True, help="Questions JSONL file")
+    p_text.add_argument("--briefs", required=True, help="Briefs JSONL file")
     p_text.add_argument("--out", required=True, help="Output problems JSONL file (must not exist)")
 
     p_read = sub.add_parser("reading", help="Check reader JSONL against specs.")
@@ -569,7 +695,12 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         if args.mode == "text":
-            total, problems = run_text(Path(args.specs), Path(args.questions), Path(args.out))
+            total, problems = run_text(
+                Path(args.specs),
+                Path(args.questions),
+                Path(args.briefs),
+                Path(args.out),
+            )
         else:
             total, problems = run_reading(Path(args.specs), Path(args.readings), Path(args.out))
     except (CheckInputError, OSError) as exc:

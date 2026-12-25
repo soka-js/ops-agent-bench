@@ -13,6 +13,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import build_briefs_v2  # noqa: E402
 import check_questions_v2  # noqa: E402
 
 FORBIDDEN_PHRASES = [
@@ -125,6 +126,29 @@ def _make_reading(
     }
 
 
+def _make_brief(
+    qid: str = "q-001",
+    *,
+    words: str = "usual",
+    style: str = "chat",
+    style_text: str = "A short chat message to a coworker. Informal. Two sentences are fine.",
+    words_text: str = "Use one of the usual names of the figure.",
+    ask: str = "The total assets of the company.",
+    when: str = "31 December 2025",
+    companies: list[str] | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": qid,
+        "style": style,
+        "style_text": style_text,
+        "words": words,
+        "words_text": words_text,
+        "ask": ask,
+        "when": when,
+        "companies": ["ALPHA CORP"] if companies is None else companies,
+    }
+
+
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> Path:
     text = "\n".join(json.dumps(r, ensure_ascii=False) for r in records)
     if text:
@@ -137,12 +161,29 @@ def _run_text(
     tmp_path: Path,
     specs: list[dict[str, Any]],
     questions: list[dict[str, Any]],
+    briefs: list[dict[str, Any]] | None = None,
+    *,
+    words_by_id: dict[str, str] | None = None,
 ) -> tuple[int, list[dict[str, Any]], Path]:
     specs_path = _write_jsonl(tmp_path / "specs.jsonl", specs)
     q_path = _write_jsonl(tmp_path / "questions.jsonl", questions)
+    if briefs is None:
+        wmap = words_by_id or {}
+        briefs = [_make_brief(s["id"], words=wmap.get(s["id"], "usual")) for s in specs]
+    b_path = _write_jsonl(tmp_path / "briefs.jsonl", briefs)
     out_path = tmp_path / "out.jsonl"
     rc = check_questions_v2.main(
-        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(out_path)]
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_path),
+        ]
     )
     problems: list[dict[str, Any]] = []
     if out_path.exists():
@@ -219,7 +260,12 @@ def test_text_clean_questions_exit_0_and_empty_out(
             "question": "Please pull 2025 total assets for cielo s.a. - instituição de pagamento (CNPJ 01.027.058/0001-91).",
         },
     ]
-    rc, problems, out_path = _run_text(tmp_path, specs, questions)
+    rc, problems, out_path = _run_text(
+        tmp_path,
+        specs,
+        questions,
+        words_by_id={"q-001": "other_name", "q-002": "usual"},
+    )
     assert rc == 0
     assert problems == []
     assert out_path.exists()
@@ -519,6 +565,7 @@ def test_text_code_phrase_detects_every_forbidden_phrase(
         tmp_path,
         [spec],
         [{"id": "q-p", "question": f"Check ALPHA CORP for 2025, {styled_phrase}, thanks."}],
+        words_by_id={"q-p": "other_name"},
     )
     assert rc == 1
     # Note: "answer with the CIK/CNPJ" in block D also triggers company_id because of word cik/cnpj
@@ -600,6 +647,7 @@ def test_text_code_length_exact_boundaries_on_mask(tmp_path: Path) -> None:
         sub_r25,
         [spec_r],
         [{"id": "q-len-r", "question": "ALPHA CORP (987654321) assets in 2025 aaaa"}],
+        words_by_id={"q-len-r": "other_name"},
     )
     assert rc_r25 == 0 and probs_r25 == []
 
@@ -609,6 +657,7 @@ def test_text_code_length_exact_boundaries_on_mask(tmp_path: Path) -> None:
         sub_r24,
         [spec_r],
         [{"id": "q-len-r", "question": "ALPHA CORP (987654321) assets in 2025 aaa"}],
+        words_by_id={"q-len-r": "other_name"},
     )
     assert rc_r24 == 1 and probs_r24 == [{"id": "q-len-r", "codes": ["length"]}]
 
@@ -620,6 +669,7 @@ def test_text_code_length_exact_boundaries_on_mask(tmp_path: Path) -> None:
         sub_r600,
         [spec_r],
         [{"id": "q-len-r", "question": base_r + ("a" * (600 - base_r_mask_len))}],
+        words_by_id={"q-len-r": "other_name"},
     )
     assert rc_r600 == 0 and probs_r600 == []
 
@@ -651,7 +701,7 @@ def test_text_code_skeleton_alone(tmp_path: Path) -> None:
         {"id": "q-2", "question": "Look up total assets of BETA INC at 5 December 2024."},
         {"id": "q-3", "question": "Could you check the 2025 equity balance for GAMMA LLC today?"},
     ]
-    rc, probs, _ = _run_text(tmp_path, specs, questions)
+    rc, probs, _ = _run_text(tmp_path, specs, questions, words_by_id={"q-3": "other_name"})
     assert rc == 1
     assert probs == [
         {"id": "q-1", "codes": ["skeleton"]},
@@ -680,7 +730,11 @@ def test_text_code_start_exact_boundaries_small_89_and_90(tmp_path: Path) -> Non
             else:
                 qtext = f"Opening-{tag} distinct wording checks 2025 total assets for CO {i} INC."
             questions.append({"id": f"q-{i:03d}", "question": qtext})
-        rc, probs, _ = _run_text(sub, specs, questions)
+        words_map = {
+            f"q-{i:03d}": "other_name" if i < shared_count else "usual"
+            for i in range(total)
+        }
+        rc, probs, _ = _run_text(sub, specs, questions, words_by_id=words_map)
         return rc, probs
 
     # Small file (5 questions): max(2, 5 // 30) = 2 -> 2 passes, 3 fails
@@ -751,7 +805,12 @@ def test_text_combined_codes_sorted_alphabetically_and_ids_sorted_and_screen_cle
         {"id": "q-b", "question": "Check 12345 assets on 2025-06-30 please."},
         {"id": "q-a", "question": "Defined as short."},
     ]
-    rc, probs, _ = _run_text(tmp_path, specs, questions)
+    rc, probs, _ = _run_text(
+        tmp_path,
+        specs,
+        questions,
+        words_by_id={"q-a": "other_name", "q-b": "other_name"},
+    )
     assert rc == 1
     assert probs == [
         {"id": "q-a", "codes": ["company_id", "length", "month", "name", "phrase", "year"]},
@@ -774,6 +833,7 @@ def test_text_combined_codes_sorted_alphabetically_and_ids_sorted_and_screen_cle
         sub_u,
         [_make_spec("q-açúcar-1", block="D")],
         [{"id": "q-açúcar-1", "question": "Short bad."}],
+        words_by_id={"q-açúcar-1": "other_name"},
     )
     assert rc_u == 1
     assert probs_u[0]["id"] == "q-açúcar-1"
@@ -959,12 +1019,23 @@ def test_text_bad_questions_exit_2_and_no_out(
     tmp_path: Path, raw_questions: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     specs_path = _write_jsonl(tmp_path / "specs.jsonl", [_make_spec("q-001")])
+    b_path = _write_jsonl(tmp_path / "briefs.jsonl", [_make_brief("q-001")])
     q_path = tmp_path / "questions.jsonl"
     q_path.write_text(raw_questions, encoding="utf-8", newline="\n")
     out_path = tmp_path / "out.jsonl"
 
     rc = check_questions_v2.main(
-        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(out_path)]
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_path),
+        ]
     )
     assert rc == 2
     assert not out_path.exists()
@@ -1084,9 +1155,20 @@ def test_bad_specs_all_cases_exit_2_and_no_out(tmp_path: Path, raw_specs: str) -
         tmp_path / "questions.jsonl",
         [{"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"}],
     )
+    b_path = _write_jsonl(tmp_path / "briefs.jsonl", [_make_brief("q-001")])
     out_path = tmp_path / "out.jsonl"
     rc = check_questions_v2.main(
-        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(out_path)]
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_path),
+        ]
     )
     assert rc == 2
     assert not out_path.exists()
@@ -1101,15 +1183,26 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
         tmp_path / "questions.jsonl",
         [{"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"}],
     )
+    b_path = _write_jsonl(tmp_path / "briefs.jsonl", [_make_brief("q-001")])
     r_path = _write_jsonl(tmp_path / "readings.jsonl", [_make_reading("q-001")])
     existing_out = tmp_path / "existing.jsonl"
     existing_out.write_text("KEEP ME\n", encoding="utf-8", newline="\n")
     with pytest.raises(check_questions_v2.CheckInputError, match="already exists"):
-        check_questions_v2.run_text(tmp_path / "missing.jsonl", q_path, existing_out)
+        check_questions_v2.run_text(tmp_path / "missing.jsonl", q_path, b_path, existing_out)
     with pytest.raises(check_questions_v2.CheckInputError, match="already exists"):
         check_questions_v2.run_reading(tmp_path / "missing.jsonl", r_path, existing_out)
     rc = check_questions_v2.main(
-        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(existing_out)]
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(existing_out),
+        ]
     )
     assert rc == 2
     assert existing_out.read_text(encoding="utf-8") == "KEEP ME\n"
@@ -1154,25 +1247,77 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
     # Missing file -> exit code 2, no out
     out_bad = tmp_path / "out_bad.jsonl"
     rc_miss = check_questions_v2.main(
-        ["text", "--specs", str(tmp_path / "missing.jsonl"), "--questions", str(q_path), "--out", str(out_bad)]
+        [
+            "text",
+            "--specs",
+            str(tmp_path / "missing.jsonl"),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_bad),
+        ]
     )
     assert rc_miss == 2
     assert not out_bad.exists()
 
     # Writing to a multi-level new directory (parents=True) and again to existing dir (exist_ok=True)
     nested_dir = tmp_path / "nested_ok" / "deep"
-    assert check_questions_v2.main(["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(nested_dir / "a.jsonl")]) == 0
-    assert check_questions_v2.main(["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(nested_dir / "b.jsonl")]) == 0
+    assert (
+        check_questions_v2.main(
+            [
+                "text",
+                "--specs",
+                str(specs_path),
+                "--questions",
+                str(q_path),
+                "--briefs",
+                str(b_path),
+                "--out",
+                str(nested_dir / "a.jsonl"),
+            ]
+        )
+        == 0
+    )
+    assert (
+        check_questions_v2.main(
+            [
+                "text",
+                "--specs",
+                str(specs_path),
+                "--questions",
+                str(q_path),
+                "--briefs",
+                str(b_path),
+                "--out",
+                str(nested_dir / "b.jsonl"),
+            ]
+        )
+        == 0
+    )
 
-    # CLI required arguments
+    # CLI required arguments (and reading does NOT accept --briefs)
     for bad_argv in (
         [],
-        ["text", "--questions", str(q_path), "--out", str(out_bad)],
-        ["text", "--specs", str(specs_path), "--out", str(out_bad)],
-        ["text", "--specs", str(specs_path), "--questions", str(q_path)],
+        ["text", "--questions", str(q_path), "--briefs", str(b_path), "--out", str(out_bad)],
+        ["text", "--specs", str(specs_path), "--briefs", str(b_path), "--out", str(out_bad)],
+        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(out_bad)],
+        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--briefs", str(b_path)],
         ["reading", "--readings", str(r_path), "--out", str(out_bad)],
         ["reading", "--specs", str(specs_path), "--out", str(out_bad)],
         ["reading", "--specs", str(specs_path), "--readings", str(r_path)],
+        [
+            "reading",
+            "--specs",
+            str(specs_path),
+            "--readings",
+            str(r_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_bad),
+        ],
     ):
         with pytest.raises(SystemExit) as exc_cli:
             check_questions_v2.main(bad_argv)
@@ -1180,7 +1325,19 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
 
     # Subprocess entry point test
     proc = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "check_questions_v2.py"), "text", "--specs", str(tmp_path / "missing.jsonl"), "--questions", str(q_path), "--out", str(out_bad)],
+        [
+            sys.executable,
+            str(REPO / "scripts" / "check_questions_v2.py"),
+            "text",
+            "--specs",
+            str(tmp_path / "missing.jsonl"),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_bad),
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1197,7 +1354,17 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
 
     monkeypatch.setattr(Path, "rename", boom_rename)
     rc_fail = check_questions_v2.main(
-        ["text", "--specs", str(specs_path), "--questions", str(q_path), "--out", str(out_fail)]
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_fail),
+        ]
     )
     assert rc_fail == 2
     assert not out_fail.exists()
@@ -1210,7 +1377,7 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
         raise OSError("cannot open temp")
     monkeypatch.setattr(check_questions_v2.tempfile, "NamedTemporaryFile", boom_ntf)
     with pytest.raises(OSError, match="cannot open temp"):
-        check_questions_v2.run_text(specs_path, q_path, tmp_path / "fail_ntf" / "out.jsonl")
+        check_questions_v2.run_text(specs_path, q_path, b_path, tmp_path / "fail_ntf" / "out.jsonl")
 
     # Failed cleanup adds note
     monkeypatch.undo()
@@ -1219,7 +1386,7 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
     monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(OSError("unlink boom")))
     out_note = tmp_path / "fail_note" / "out.jsonl"
     with pytest.raises(OSError, match="rename failed") as exc_note:
-        check_questions_v2.run_text(specs_path, q_path, out_note)
+        check_questions_v2.run_text(specs_path, q_path, b_path, out_note)
     assert any("cleanup failed" in note for note in getattr(exc_note.value, "__notes__", []))
     monkeypatch.setattr(Path, "unlink", real_unlink)
     for leftover in out_note.parent.iterdir():
@@ -1235,6 +1402,7 @@ def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
         ensure_ascii=False,
     )
     valid_r = json.dumps(_make_reading("q-001"), ensure_ascii=False)
+    b_ok = _write_jsonl(tmp_path / "briefs_ok.jsonl", [_make_brief("q-001")])
 
     # 1a. Duplicate key in reading ("doubt": "two readings", ..., "doubt": null)
     specs_p = tmp_path / "f0.jsonl"
@@ -1268,7 +1436,17 @@ def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
     )
     out2 = tmp_path / "out2.jsonl"
     rc2 = check_questions_v2.main(
-        ["text", "--specs", str(specs_p), "--questions", str(q_dup), "--out", str(out2)]
+        [
+            "text",
+            "--specs",
+            str(specs_p),
+            "--questions",
+            str(q_dup),
+            "--briefs",
+            str(b_ok),
+            "--out",
+            str(out2),
+        ]
     )
     assert rc2 == 2
     assert not out2.exists()
@@ -1301,7 +1479,17 @@ def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
         sp.write_text(raw_spec, encoding="utf-8", newline="\n")
         out_i = tmp_path / f"{label}_out.jsonl"
         rc_i = check_questions_v2.main(
-            ["text", "--specs", str(sp), "--questions", str(q_ok), "--out", str(out_i)]
+            [
+                "text",
+                "--specs",
+                str(sp),
+                "--questions",
+                str(q_ok),
+                "--briefs",
+                str(b_ok),
+                "--out",
+                str(out_i),
+            ]
         )
         assert rc_i == 2
         assert not out_i.exists()
@@ -1321,24 +1509,45 @@ def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
         q_bad.write_text(valid_q + "\n" + bad_line + "\n", encoding="utf-8", newline="\n")
         out_b = tmp_path / f"out_{label}.jsonl"
         rc_b = check_questions_v2.main(
-            ["text", "--specs", str(specs_p), "--questions", str(q_bad), "--out", str(out_b)]
+            [
+                "text",
+                "--specs",
+                str(specs_p),
+                "--questions",
+                str(q_bad),
+                "--briefs",
+                str(b_ok),
+                "--out",
+                str(out_b),
+            ]
         )
         assert rc_b == 2
         assert not out_b.exists()
         err_b = capsys.readouterr().err
         assert "FAIL" in err_b and str(q_bad) in err_b and "2" in err_b
 
-    # 5. Duplicate id must NOT leak the id text to stderr (specs, questions, readings)
+    # 5. Duplicate id must NOT leak the id text to stderr (specs, questions, readings, briefs)
     secret_id = "SECRET-DUP-ID-TEXT"
     sp_dup_id = _write_jsonl(tmp_path / "sp_dup_id.jsonl", [_make_spec(secret_id), _make_spec(secret_id)])
     rc_sd = check_questions_v2.main(
-        ["text", "--specs", str(sp_dup_id), "--questions", str(q_ok), "--out", str(tmp_path / "o_sd.jsonl")]
+        [
+            "text",
+            "--specs",
+            str(sp_dup_id),
+            "--questions",
+            str(q_ok),
+            "--briefs",
+            str(b_ok),
+            "--out",
+            str(tmp_path / "o_sd.jsonl"),
+        ]
     )
     assert rc_sd == 2
     err_sd = capsys.readouterr().err
     assert "FAIL" in err_sd and str(sp_dup_id) in err_sd and "2" in err_sd and secret_id not in err_sd
 
     sp_sec = _write_jsonl(tmp_path / "sp_sec.jsonl", [_make_spec(secret_id)])
+    b_sec = _write_jsonl(tmp_path / "b_sec.jsonl", [_make_brief(secret_id)])
     q_dup_id = _write_jsonl(
         tmp_path / "q_dup_id.jsonl",
         [
@@ -1347,11 +1556,43 @@ def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
         ],
     )
     rc_qd = check_questions_v2.main(
-        ["text", "--specs", str(sp_sec), "--questions", str(q_dup_id), "--out", str(tmp_path / "o_qd.jsonl")]
+        [
+            "text",
+            "--specs",
+            str(sp_sec),
+            "--questions",
+            str(q_dup_id),
+            "--briefs",
+            str(b_sec),
+            "--out",
+            str(tmp_path / "o_qd.jsonl"),
+        ]
     )
     assert rc_qd == 2
     err_qd = capsys.readouterr().err
     assert "FAIL" in err_qd and str(q_dup_id) in err_qd and "2" in err_qd and secret_id not in err_qd
+
+    q_sec = _write_jsonl(
+        tmp_path / "q_sec.jsonl",
+        [{"id": secret_id, "question": "What were 2025 total assets for ALPHA CORP (12345)?"}],
+    )
+    b_dup_id = _write_jsonl(tmp_path / "b_dup_id.jsonl", [_make_brief(secret_id), _make_brief(secret_id)])
+    rc_bd = check_questions_v2.main(
+        [
+            "text",
+            "--specs",
+            str(sp_sec),
+            "--questions",
+            str(q_sec),
+            "--briefs",
+            str(b_dup_id),
+            "--out",
+            str(tmp_path / "o_bd.jsonl"),
+        ]
+    )
+    assert rc_bd == 2
+    err_bd = capsys.readouterr().err
+    assert "FAIL" in err_bd and str(b_dup_id) in err_bd and "2" in err_bd and secret_id not in err_bd
 
     r_dup_id = _write_jsonl(tmp_path / "r_dup_id.jsonl", [_make_reading(secret_id), _make_reading(secret_id)])
     rc_rd = check_questions_v2.main(
@@ -1377,9 +1618,25 @@ def test_line_splitting_allows_u2028_u0085_crlf_and_rejects_blank_lines(
     q_p.write_bytes(
         (json.dumps(q1, ensure_ascii=False) + "\r\n" + json.dumps(q2, ensure_ascii=False) + "\r\n").encode("utf-8")
     )
+    b_p = tmp_path / "briefs_u.jsonl"
+    b1 = _make_brief("q-u1", ask="The total\u2028assets.")
+    b2 = _make_brief("q-u2", ask="The total\u0085assets.")
+    b_p.write_bytes(
+        (json.dumps(b1, ensure_ascii=False) + "\r\n" + json.dumps(b2, ensure_ascii=False) + "\r\n").encode("utf-8")
+    )
     out_p = tmp_path / "out_u.jsonl"
     rc = check_questions_v2.main(
-        ["text", "--specs", str(specs_p), "--questions", str(q_p), "--out", str(out_p)]
+        [
+            "text",
+            "--specs",
+            str(specs_p),
+            "--questions",
+            str(q_p),
+            "--briefs",
+            str(b_p),
+            "--out",
+            str(out_p),
+        ]
     )
     assert rc == 0
     assert out_p.read_bytes() == b""
@@ -1395,7 +1652,17 @@ def test_line_splitting_allows_u2028_u0085_crlf_and_rejects_blank_lines(
         bad_q.write_bytes(content.encode("utf-8"))
         out_b = tmp_path / f"out_{label}.jsonl"
         rc_b = check_questions_v2.main(
-            ["text", "--specs", str(specs_p), "--questions", str(bad_q), "--out", str(out_b)]
+            [
+                "text",
+                "--specs",
+                str(specs_p),
+                "--questions",
+                str(bad_q),
+                "--briefs",
+                str(b_p),
+                "--out",
+                str(out_b),
+            ]
         )
         assert rc_b == 2
         assert not out_b.exists()
@@ -1443,7 +1710,12 @@ def test_start_and_month_use_mask_not_raw_text(tmp_path: Path) -> None:
         {"id": "s-2", "question": "GLOBAL ASSET MANAGEMENT CORP BETA shows total cash in 2025."},
         {"id": "s-3", "question": "GLOBAL ASSET MANAGEMENT CORP GAMMA lists equity balances for 2025."},
     ]
-    rc_ok, probs_ok, _ = _run_text(sub_ok, specs_ok, qs_ok)
+    rc_ok, probs_ok, _ = _run_text(
+        sub_ok,
+        specs_ok,
+        qs_ok,
+        words_by_id={"s-1": "usual", "s-2": "other_name", "s-3": "other_name"},
+    )
     assert rc_ok == 0 and probs_ok == []
 
     # 7b. month must be checked on MASK, not raw text (company named JUNE ENERGY CORP)
@@ -1555,3 +1827,552 @@ def test_phrase_and_iso_date_checked_on_text_not_mask(tmp_path: Path) -> None:
     )
     assert rc_d == 1
     assert probs_d == [{"id": "d-1", "codes": ["iso_date"]}]
+
+
+# ================================================================== WORDS, STEPS & BRIEFS (E3)
+
+EXPECTED_USUAL_BY_METRIC: dict[str, tuple[str, ...]] = {
+    "total_assets": ("total assets",),
+    "total_assets_prev": ("total assets",),
+    "current_assets": ("current assets",),
+    "current_liabilities": ("current liabilities",),
+    "equity": ("equity",),
+    "cash": ("cash and cash equivalents",),
+    "net_income": ("net income",),
+    "revenue": ("revenue",),
+    "operating_cash_flow": (
+        "operating cash flow",
+        "cash from operating activities",
+        "cash flow from operating activities",
+        "cash flows from operating activities",
+        "cash provided by operating activities",
+    ),
+    "current_ratio": ("current ratio",),
+    "return_on_assets": ("return on assets", "roa"),
+    "equity_ratio": ("equity ratio",),
+    "asset_growth": ("total assets", "asset growth"),
+    "net_margin": ("net margin",),
+}
+
+ALL_DESCRIBED_TERMS: tuple[str, ...] = (
+    "asset",
+    "liability",
+    "liabilities",
+    "equity",
+    "ratio",
+    "margin",
+    "income",
+    "revenue",
+    "balance sheet",
+    "cash flow",
+    "net worth",
+    "liquidity",
+    "solvency",
+    "leverage",
+    "roa",
+)
+
+
+@pytest.mark.parametrize(
+    "metric,usual_name",
+    [
+        (metric, name)
+        for metric, names in EXPECTED_USUAL_BY_METRIC.items()
+        for name in names
+    ],
+)
+def test_words_each_group_with_every_metric_and_usual_name(
+    tmp_path: Path, metric: str, usual_name: str
+) -> None:
+    spec = _make_spec("q-w", block="D", metric=metric)
+    q_with_usual = f"For ALPHA CORP in 2025, please report the {usual_name} figure."
+    q_everyday = "For ALPHA CORP in 2025, how much money did the business own in total?"
+    # Alternative finance wording that uses a finance term ('working capital ratio' / 'solvency')
+    # without using any usual name of this metric: valid for other_name, invalid for described.
+    q_other_finance = (
+        "For ALPHA CORP in 2025, please report the solvency measure from the filing."
+    )
+
+    # 1. usual: passes with usual_name, fails without it
+    sub_u_ok = tmp_path / "u_ok"
+    sub_u_ok.mkdir()
+    rc, probs, _ = _run_text(
+        sub_u_ok, [spec], [{"id": "q-w", "question": q_with_usual}], words_by_id={"q-w": "usual"}
+    )
+    assert rc == 0 and probs == []
+
+    sub_u_bad = tmp_path / "u_bad"
+    sub_u_bad.mkdir()
+    rc, probs, _ = _run_text(
+        sub_u_bad, [spec], [{"id": "q-w", "question": q_everyday}], words_by_id={"q-w": "usual"}
+    )
+    assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
+
+    # 2. other_name: fails with usual_name, passes with non-usual finance wording
+    sub_o_bad = tmp_path / "o_bad"
+    sub_o_bad.mkdir()
+    rc, probs, _ = _run_text(
+        sub_o_bad,
+        [spec],
+        [{"id": "q-w", "question": q_with_usual}],
+        words_by_id={"q-w": "other_name"},
+    )
+    assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
+
+    sub_o_ok = tmp_path / "o_ok"
+    sub_o_ok.mkdir()
+    rc, probs, _ = _run_text(
+        sub_o_ok,
+        [spec],
+        [{"id": "q-w", "question": q_other_finance}],
+        words_by_id={"q-w": "other_name"},
+    )
+    assert rc == 0 and probs == []
+
+    # 3. described: fails with usual_name (including cash which has no term from DESCRIBED_TERMS),
+    # fails with finance term, passes with everyday wording
+    sub_d_bad_usual = tmp_path / "d_bad_usual"
+    sub_d_bad_usual.mkdir()
+    rc, probs, _ = _run_text(
+        sub_d_bad_usual,
+        [spec],
+        [{"id": "q-w", "question": q_with_usual}],
+        words_by_id={"q-w": "described"},
+    )
+    assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
+
+    sub_d_ok = tmp_path / "d_ok"
+    sub_d_ok.mkdir()
+    rc, probs, _ = _run_text(
+        sub_d_ok,
+        [spec],
+        [{"id": "q-w", "question": q_everyday}],
+        words_by_id={"q-w": "described"},
+    )
+    assert rc == 0 and probs == []
+
+
+def test_words_two_figures_one_named_across_all_groups(tmp_path: Path) -> None:
+    spec = _make_spec(
+        "q-two",
+        block="D",
+        qtype="two_step",
+        metric="current_ratio",
+        first_metric="cash",
+    )
+
+    q_both = "Find ALPHA CORP with the largest cash and cash equivalents in 2025, then give its current ratio."
+    q_only_metric = "Find ALPHA CORP with the largest bank balance in 2025, then give its current ratio."
+    q_only_first = "Find ALPHA CORP with the largest cash and cash equivalents in 2025, then give its quick coverage."
+    q_neither = "Find ALPHA CORP with the largest bank balance in 2025, then give what it can pay soon."
+
+    cases = [
+        ("usual_both", "usual", q_both, 0),
+        ("usual_only_metric", "usual", q_only_metric, 1),
+        ("usual_only_first", "usual", q_only_first, 1),
+        ("usual_neither", "usual", q_neither, 1),
+        ("other_both", "other_name", q_both, 1),
+        ("other_only_metric", "other_name", q_only_metric, 1),
+        ("other_only_first", "other_name", q_only_first, 1),
+        ("other_neither", "other_name", q_neither, 0),
+        ("desc_both", "described", q_both, 1),
+        ("desc_only_metric", "described", q_only_metric, 1),
+        ("desc_only_first", "described", q_only_first, 1),
+        ("desc_neither", "described", q_neither, 0),
+    ]
+    for label, group, qtext, expected_rc in cases:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [spec],
+            [{"id": "q-two", "question": qtext}],
+            words_by_id={"q-two": group},
+        )
+        assert rc == expected_rc, label
+        if expected_rc == 1:
+            assert probs == [{"id": "q-two", "codes": ["words"]}], label
+        else:
+            assert probs == [], label
+
+
+def test_words_usual_name_and_term_inside_company_name_are_masked(tmp_path: Path) -> None:
+    spec = _make_spec(
+        "q-co",
+        block="D",
+        metric="total_assets",
+        companies=[{"source": "sec", "company_id": "123", "name": "TOTAL ASSETS EQUITY CORP"}],
+    )
+    qtext = "How much did TOTAL ASSETS EQUITY CORP own in total at the end of 2025?"
+
+    # usual: "total assets" only inside company name -> fails words!
+    sub_u = tmp_path / "u"
+    sub_u.mkdir()
+    rc_u, probs_u, _ = _run_text(
+        sub_u, [spec], [{"id": "q-co", "question": qtext}], words_by_id={"q-co": "usual"}
+    )
+    assert rc_u == 1 and probs_u == [{"id": "q-co", "codes": ["words"]}]
+
+    # other_name: "total assets" only inside company name -> passes!
+    sub_o = tmp_path / "o"
+    sub_o.mkdir()
+    rc_o, probs_o, _ = _run_text(
+        sub_o, [spec], [{"id": "q-co", "question": qtext}], words_by_id={"q-co": "other_name"}
+    )
+    assert rc_o == 0 and probs_o == []
+
+    # described: "asset" and "equity" only inside company name -> passes!
+    sub_d = tmp_path / "d"
+    sub_d.mkdir()
+    rc_d, probs_d, _ = _run_text(
+        sub_d, [spec], [{"id": "q-co", "question": qtext}], words_by_id={"q-co": "described"}
+    )
+    assert rc_d == 0 and probs_d == []
+
+
+def test_words_plurals_hyphens_underscores_newlines_and_case(tmp_path: Path) -> None:
+    # Positive matches in PLANO: trailing 's', hyphens, underscores, newlines, uppercase
+    match_cases = [
+        ("plural_ratio", "current_ratio", "Compare the 2025 current ratios of ALPHA CORP."),
+        ("hyphen_income", "net_income", "Please report the 2025 net-income of ALPHA CORP."),
+        ("underscore_income", "net_income", "Please report the 2025 net_income of ALPHA CORP."),
+        ("newline_income", "net_income", "Please report the 2025 net\nincome of ALPHA CORP."),
+        ("upper_roa", "return_on_assets", "What was the 2025 ROA for ALPHA CORP?"),
+        ("plural_roa", "return_on_assets", "Please compare the 2025 ROAs for ALPHA CORP."),
+        ("plural_revenue", "revenue", "What were the 2025 revenues for ALPHA CORP?"),
+        ("hyphen_plural", "current_ratio", "Check the 2025 CURRENT-RATIOS for ALPHA CORP."),
+        ("underscore_ocf", "operating_cash_flow", "Check 2025 operating_cash_flows for ALPHA CORP."),
+    ]
+    for label, metric, qtext in match_cases:
+        spec = _make_spec("q-m", block="D", metric=metric)
+        sub_u = tmp_path / f"{label}_u"
+        sub_u.mkdir()
+        rc_u, probs_u, _ = _run_text(
+            sub_u, [spec], [{"id": "q-m", "question": qtext}], words_by_id={"q-m": "usual"}
+        )
+        assert rc_u == 0 and probs_u == [], label
+
+        sub_o = tmp_path / f"{label}_o"
+        sub_o.mkdir()
+        rc_o, probs_o, _ = _run_text(
+            sub_o, [spec], [{"id": "q-m", "question": qtext}], words_by_id={"q-m": "other_name"}
+        )
+        assert rc_o == 1 and probs_o == [{"id": "q-m", "codes": ["words"]}], label
+
+    # Non-matches: "equities" does NOT match "equity", "ration" does NOT match "ratio",
+    # "approach" does NOT match "roa", "revenueship" does NOT match "revenue"
+    non_match_cases = [
+        ("equities_vs_equity", "equity", "What were the 2025 equities of ALPHA CORP?"),
+        ("ration_vs_ratio", "current_ratio", "Check the 2025 current ration of ALPHA CORP."),
+        ("approach_vs_roa", "return_on_assets", "Check the 2025 approach figure of ALPHA CORP."),
+        ("broad_vs_roa", "return_on_assets", "Check the 2025 broad figure of ALPHA CORP."),
+    ]
+    for label, metric, qtext in non_match_cases:
+        spec = _make_spec("q-nm", block="D", metric=metric)
+        sub_u = tmp_path / f"{label}_u"
+        sub_u.mkdir()
+        rc_u, probs_u, _ = _run_text(
+            sub_u, [spec], [{"id": "q-nm", "question": qtext}], words_by_id={"q-nm": "usual"}
+        )
+        assert rc_u == 1 and probs_u == [{"id": "q-nm", "codes": ["words"]}], label
+
+        sub_d = tmp_path / f"{label}_d"
+        sub_d.mkdir()
+        rc_d, probs_d, _ = _run_text(
+            sub_d, [spec], [{"id": "q-nm", "question": qtext}], words_by_id={"q-nm": "described"}
+        )
+        assert rc_d == 0 and probs_d == [], label
+
+
+@pytest.mark.parametrize("term", ALL_DESCRIBED_TERMS)
+def test_words_described_detects_every_forbidden_term(tmp_path: Path, term: str) -> None:
+    spec = _make_spec("q-t", block="D", metric="cash")
+    # Also test uppercase/hyphenated/newline formatting of the term
+    styled = term.upper().replace(" ", "-")
+    rc, probs, _ = _run_text(
+        tmp_path,
+        [spec],
+        [{"id": "q-t", "question": f"For ALPHA CORP in 2025, check the {styled} number please."}],
+        words_by_id={"q-t": "described"},
+    )
+    assert rc == 1
+    assert probs == [{"id": "q-t", "codes": ["words"]}]
+
+    # Plural with trailing 's' also fails described (e.g., "assets", "balance sheets", "cash flows")
+    sub_pl = tmp_path / "plural"
+    sub_pl.mkdir()
+    rc_pl, probs_pl, _ = _run_text(
+        sub_pl,
+        [spec],
+        [{"id": "q-t", "question": f"For ALPHA CORP in 2025, check the {term}s number please."}],
+        words_by_id={"q-t": "described"},
+    )
+    assert rc_pl == 1
+    assert probs_pl == [{"id": "q-t", "codes": ["words"]}]
+
+
+@pytest.mark.parametrize(
+    "label,qtext",
+    [
+        ("word_step", "Follow this step to get 2025 total assets of ALPHA CORP."),
+        ("word_steps", "Follow two steps to get 2025 total assets of ALPHA CORP."),
+        ("upper_step", "First STEP: check 2025 total assets of ALPHA CORP."),
+        ("hyphen_step", "Run a two-step check on 2025 total assets of ALPHA CORP."),
+        ("underscore_step", "Check step_one for 2025 total assets of ALPHA CORP."),
+        ("newline_step", "Do one\nstep for 2025 total assets of ALPHA CORP."),
+        ("dot_start_1", "1. Find 2025 total assets of ALPHA CORP."),
+        ("dot_mid_2", "Check ALPHA CORP: 2. get 2025 total assets."),
+        ("dot_newline_3", "ALPHA CORP 2025 total assets 3.\nconfirm now."),
+        ("dot_4", "4. Check 2025 total assets of ALPHA CORP."),
+        ("dot_5", "5. Check 2025 total assets of ALPHA CORP."),
+        ("dot_6", "6. Check 2025 total assets of ALPHA CORP."),
+        ("dot_7", "7. Check 2025 total assets of ALPHA CORP."),
+        ("dot_8", "8. Check 2025 total assets of ALPHA CORP."),
+        ("dot_9", "9. Check 2025 total assets of ALPHA CORP."),
+        ("paren_start_1", "1) Find 2025 total assets of ALPHA CORP."),
+        ("paren_wrapped", "(1) Find 2025 total assets of ALPHA CORP."),
+        ("paren_mid_2", "Check ALPHA CORP 2) get 2025 total assets."),
+        ("paren_9", "9) Check 2025 total assets of ALPHA CORP."),
+    ],
+)
+def test_steps_code_detects_all_forbidden_forms(
+    tmp_path: Path, label: str, qtext: str
+) -> None:
+    spec = _make_spec("q-s", block="D", metric="total_assets")
+    rc, probs, _ = _run_text(tmp_path, [spec], [{"id": "q-s", "question": qtext}])
+    assert rc == 1, label
+    assert probs == [{"id": "q-s", "codes": ["steps"]}], label
+
+
+@pytest.mark.parametrize(
+    "label,qtext",
+    [
+        ("stepped", "ALPHA CORP stepped up its 2025 total assets nicely."),
+        ("stepping", "ALPHA CORP is stepping into higher 2025 total assets."),
+        ("footstep", "Following a footstep, check 2025 total assets of ALPHA CORP."),
+        ("zero_dot", "0. Check 2025 total assets of ALPHA CORP."),
+        ("zero_paren", "0) Check 2025 total assets of ALPHA CORP."),
+        ("ten_dot", "10. Check 2025 total assets of ALPHA CORP."),
+        ("twelve_paren", "12) Check 2025 total assets of ALPHA CORP."),
+        ("year_dot", "In 2025. Check total assets of ALPHA CORP."),
+        ("year_paren", "In (2025) check total assets of ALPHA CORP."),
+        ("letter_before_dot", "In Q1. check 2025 total assets of ALPHA CORP."),
+        ("letter_before_paren", "In A2) check 2025 total assets of ALPHA CORP."),
+        ("unicode_letter_before", "In café1. check 2025 total assets of ALPHA CORP."),
+        ("underscore_before_dot", "See item_1. check 2025 total assets of ALPHA CORP."),
+        ("underscore_before_paren", "See _2) check 2025 total assets of ALPHA CORP."),
+        ("dot_before_dot", "Version 3.5. check 2025 total assets of ALPHA CORP."),
+        ("dot_before_paren", "Version .5) check 2025 total assets of ALPHA CORP."),
+        ("decimal_no_space", "Over 1.5 billion in 2025 total assets for ALPHA CORP?"),
+        ("paren_no_space", "See (1), then check 2025 total assets of ALPHA CORP."),
+        ("end_of_string_no_space", "Check 2025 total assets of ALPHA CORP ref 1."),
+        ("colon_not_dot", "1: Check 2025 total assets of ALPHA CORP."),
+        ("dash_not_dot", "1- Check 2025 total assets of ALPHA CORP."),
+    ],
+)
+def test_steps_code_ignores_non_step_patterns(
+    tmp_path: Path, label: str, qtext: str
+) -> None:
+    spec = _make_spec("q-ns", block="D", metric="total_assets")
+    rc, probs, _ = _run_text(tmp_path, [spec], [{"id": "q-ns", "question": qtext}])
+    assert rc == 0, label
+    assert probs == [], label
+
+
+def test_steps_ignores_patterns_inside_masked_company_name_and_company_id(
+    tmp_path: Path,
+) -> None:
+    spec_d = _make_spec(
+        "q-mask-d",
+        block="D",
+        metric="total_assets",
+        companies=[{"source": "sec", "company_id": "999", "name": "STEP 1. HOLDINGS CORP"}],
+    )
+    sub_d = tmp_path / "d"
+    sub_d.mkdir()
+    rc_d, probs_d, _ = _run_text(
+        sub_d,
+        [spec_d],
+        [{"id": "q-mask-d", "question": "What were 2025 total assets for STEP 1. HOLDINGS CORP?"}],
+    )
+    assert rc_d == 0 and probs_d == []
+
+    spec_r = _make_spec(
+        "q-mask-r",
+        block="R",
+        metric="total_assets",
+        companies=[{"source": "sec", "company_id": "1", "name": "ALPHA CORP"}],
+    )
+    sub_r = tmp_path / "r"
+    sub_r.mkdir()
+    rc_r, probs_r, _ = _run_text(
+        sub_r,
+        [spec_r],
+        [{"id": "q-mask-r", "question": "What were 2025 total assets for ALPHA CORP (1) right now?"}],
+    )
+    assert rc_r == 0 and probs_r == []
+
+
+@pytest.mark.parametrize(
+    "raw_briefs",
+    [
+        "",
+        "not json\n",
+        "[]\n",
+        json.dumps({"id": "q-001", "words": "usual"}) + "\n",
+        json.dumps({k: v for k, v in _make_brief("q-001").items() if k != "style"}) + "\n",
+        json.dumps({k: v for k, v in _make_brief("q-001").items() if k != "words"}) + "\n",
+        json.dumps({**_make_brief("q-001"), "extra": 1}) + "\n",
+        json.dumps(_make_brief("q-001", words="plain")) + "\n",
+        json.dumps(_make_brief("q-001", words="USUAL")) + "\n",
+        json.dumps(_make_brief("q-001", words="")) + "\n",
+        json.dumps({**_make_brief("q-001"), "words": None}) + "\n",
+        json.dumps({**_make_brief("q-001"), "words": 123}) + "\n",
+        json.dumps({**_make_brief("q-001"), "words": ["usual"]}) + "\n",
+        json.dumps(_make_brief("")) + "\n",
+        json.dumps(_make_brief("   ")) + "\n",
+        json.dumps({**_make_brief("q-001"), "id": 123}) + "\n",
+        json.dumps(_make_brief("q-other")) + "\n",
+        json.dumps(_make_brief("q-001")) + "\n" + json.dumps(_make_brief("q-001")) + "\n",
+        json.dumps(_make_brief("q-001")) + "\n" + json.dumps(_make_brief("q-extra")) + "\n",
+        (
+            '{"id": "q-001", "style": "chat", "style_text": "x", "words": "usual", '
+            '"words": "described", "words_text": "y", "ask": "z", "when": "31 December 2025", '
+            '"companies": ["ALPHA CORP"]}\n'
+        ),
+        json.dumps(_make_brief("q-001")) + "\n\n",
+    ],
+)
+def test_text_bad_briefs_exit_2_and_no_out(
+    tmp_path: Path, raw_briefs: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    specs_path = _write_jsonl(tmp_path / "specs.jsonl", [_make_spec("q-001")])
+    q_path = _write_jsonl(
+        tmp_path / "questions.jsonl",
+        [{"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"}],
+    )
+    b_path = tmp_path / "briefs.jsonl"
+    b_path.write_text(raw_briefs, encoding="utf-8", newline="\n")
+    out_path = tmp_path / "out.jsonl"
+
+    rc = check_questions_v2.main(
+        [
+            "text",
+            "--specs",
+            str(specs_path),
+            "--questions",
+            str(q_path),
+            "--briefs",
+            str(b_path),
+            "--out",
+            str(out_path),
+        ]
+    )
+    assert rc == 2
+    assert not out_path.exists()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "ALPHA CORP" not in captured.err
+
+
+def test_text_briefs_missing_id_non_utf8_dir_empty_id_and_unknown_spec_metrics(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Missing brief id (2 specs, 1 brief) -> exit 2, no out
+    sub_miss = tmp_path / "miss_id"
+    sub_miss.mkdir()
+    specs2 = [_make_spec("q-001"), _make_spec("q-002")]
+    qs2 = [
+        {"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"},
+        {"id": "q-002", "question": "Please give 2025 total assets for ALPHA CORP (12345)."},
+    ]
+    rc_m, _, out_m = _run_text(sub_miss, specs2, qs2, briefs=[_make_brief("q-001")])
+    assert rc_m == 2 and not out_m.exists()
+
+    # Empty id / spaces id in load_briefs caught before id-set check
+    b_empty_id = _write_jsonl(tmp_path / "b_empty_id.jsonl", [_make_brief("   ")])
+    with pytest.raises(check_questions_v2.CheckInputError, match="invalid id"):
+        check_questions_v2.load_briefs(b_empty_id, {"   "})
+
+    # Non-UTF-8 and directory passed as --briefs
+    bad_utf8 = tmp_path / "bad_briefs_utf8.jsonl"
+    bad_utf8.write_bytes(b"\xff\xfe")
+    with pytest.raises(check_questions_v2.CheckInputError, match="UTF-8"):
+        check_questions_v2.load_briefs(bad_utf8, {"q-001"})
+    with pytest.raises(check_questions_v2.CheckInputError, match="missing briefs"):
+        check_questions_v2.load_briefs(tmp_path, {"q-001"})
+
+    # Unknown spec metric -> exit 2, no out
+    sub_bad_m = tmp_path / "bad_metric"
+    sub_bad_m.mkdir()
+    rc_bm, _, out_bm = _run_text(
+        sub_bad_m,
+        [_make_spec("q-001", metric="ebitda")],
+        [{"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"}],
+    )
+    assert rc_bm == 2 and not out_bm.exists()
+    assert "FAIL" in capsys.readouterr().err
+
+    # Unknown spec first_metric -> exit 2, no out
+    sub_bad_fm = tmp_path / "bad_first_metric"
+    sub_bad_fm.mkdir()
+    rc_bfm, _, out_bfm = _run_text(
+        sub_bad_fm,
+        [_make_spec("q-001", block="D", qtype="two_step", metric="current_ratio", first_metric="ebitda")],
+        [{"id": "q-001", "question": "What were 2025 current ratio for ALPHA CORP?"}],
+    )
+    assert rc_bfm == 2 and not out_bfm.exists()
+    assert "FAIL" in capsys.readouterr().err
+
+    # load_specs itself must still reject non-string metric / first_metric (used by reading mode too)
+    bad_metric_type = tmp_path / "bad_metric_type.jsonl"
+    bad_metric_type.write_text(json.dumps({**_make_spec(), "metric": 123}) + "\n", encoding="utf-8")
+    with pytest.raises(check_questions_v2.CheckInputError, match="invalid string field"):
+        check_questions_v2.load_specs(bad_metric_type)
+
+    bad_fm_type = tmp_path / "bad_fm_type.jsonl"
+    bad_fm_type.write_text(json.dumps({**_make_spec(), "first_metric": 123}) + "\n", encoding="utf-8")
+    with pytest.raises(check_questions_v2.CheckInputError, match="invalid first_metric"):
+        check_questions_v2.load_specs(bad_fm_type)
+
+
+def test_usual_names_and_terms_match_v2_writer_prompt() -> None:
+    prompt_text = (REPO / "prompts" / "v2_writer.md").read_text(encoding="utf-8")
+
+    # Parse markdown table: | Figure in the brief | Usual names |
+    lines = prompt_text.splitlines()
+    header_idx = lines.index("| Figure in the brief | Usual names |")
+    assert lines[header_idx + 1].strip() == "|---|---|"
+    table_by_figure: dict[str, tuple[str, ...]] = {}
+    for line in lines[header_idx + 2 :]:
+        if not line.startswith("|"):
+            break
+        parts = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        assert len(parts) == 2
+        figure_label, names_raw = parts
+        names = tuple(n.strip().casefold() for n in names_raw.split(","))
+        assert figure_label not in table_by_figure
+        table_by_figure[figure_label] = names
+
+    # Every metric in build_briefs_v2.METRIC_NAMES maps to a row in the table, and vice versa
+    assert set(table_by_figure) == set(build_briefs_v2.METRIC_NAMES.values())
+    expected_usual = {
+        metric: table_by_figure[figure_label]
+        for metric, figure_label in build_briefs_v2.METRIC_NAMES.items()
+    }
+    assert check_questions_v2.USUAL_NAMES == expected_usual
+
+    # Parse terms sentence: "Terms that `described` cannot use, in singular or plural: ... ."
+    prefix = "Terms that `described` cannot use, in singular or plural:"
+    start = prompt_text.index(prefix) + len(prefix)
+    end = prompt_text.index(".", start)
+    raw_terms = " ".join(prompt_text[start:end].split())
+    prompt_terms = [t.strip().casefold() for t in raw_terms.split(",")]
+    assert len(prompt_terms) == len(set(prompt_terms))
+    assert "liability" in prompt_terms
+
+    # Program terms = prompt terms plus irregular plural "liabilities"
+    program_terms = check_questions_v2.DESCRIBED_TERMS
+    assert len(program_terms) == len(set(program_terms))
+    assert set(program_terms) == set(prompt_terms) | {"liabilities"}

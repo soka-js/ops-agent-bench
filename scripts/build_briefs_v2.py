@@ -22,18 +22,24 @@ ROOT = Path(__file__).resolve().parents[1]
 STYLES: tuple[tuple[str, str], ...] = (
     ("chat", "A short chat message to a coworker. Informal. Two sentences are fine."),
     ("email", "A polite request inside an email, with one sentence of context first."),
-    (
-        "plain",
-        "Everyday words, for someone without finance training. Do not use accounting terms or the usual name of the figure or ratio: describe it.",
-    ),
-    (
-        "analyst",
-        "Finance shorthand, as one analyst writes to another. Abbreviations are fine if they have only one meaning.",
-    ),
+    ("voice", "A voice note turned into text: spoken, a little loose, still clear."),
+    ("analyst", "Short and dry, as one analyst writes to another."),
     ("order", "An instruction, not a question."),
     ("reversed", "First the companies and the date, and the request at the end."),
     ("reporter", "A journalist who checks a fact before publishing."),
     ("form", "A line in a task list: a title and the details, in fragments."),
+)
+
+WORDS_GROUPS: tuple[tuple[str, str], ...] = (
+    ("usual", "Use one of the usual names of the figure."),
+    (
+        "other_name",
+        "Use none of the usual names of the figure. Use another name that finance people accept for exactly the same figure.",
+    ),
+    (
+        "described",
+        "Do not name the figure and do not use finance terms. Say in everyday words what it measures.",
+    ),
 )
 
 METRIC_NAMES: dict[str, str] = {
@@ -236,6 +242,22 @@ def assign_styles(ids: list[str], seed: str) -> dict[str, tuple[str, str]]:
     return {qid: STYLES[idx % len(STYLES)] for idx, qid in enumerate(ordered)}
 
 
+def assign_words(specs: list[SpecItem], seed: str) -> dict[str, tuple[str, str]]:
+    """Assign figure-naming groups by (block, type, SHA-256 of '{seed}:v2:words:{id}')."""
+    ordered = sorted(
+        specs,
+        key=lambda spec: (
+            spec.block,
+            spec.qtype,
+            sha256_text(f"{seed}:v2:words:{spec.id}"),
+        ),
+    )
+    return {
+        spec.id: WORDS_GROUPS[idx % len(WORDS_GROUPS)]
+        for idx, spec in enumerate(ordered)
+    }
+
+
 def format_ask(spec: SpecItem) -> str:
     """Build the English ask description from a spec item."""
     if spec.metric not in METRIC_NAMES:
@@ -307,11 +329,14 @@ def build_briefs(root: Path, specs_path: Path, out_path: Path) -> int:
     seed = load_seed(root / "data" / "manifest.json")
     specs = load_specs(specs_path)
     styles = assign_styles([s.id for s in specs], seed)
+    words = assign_words(specs, seed)
     records = [
         {
             "id": spec.id,
             "style": styles[spec.id][0],
             "style_text": styles[spec.id][1],
+            "words": words[spec.id][0],
+            "words_text": words[spec.id][1],
             "ask": format_ask(spec),
             "when": format_when(spec.date),
             "companies": format_companies(spec),

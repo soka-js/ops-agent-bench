@@ -683,3 +683,31 @@ ids = [
   "ecee5d8e03",  # check_questions_v2.py _read_jsonl_objects: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
   "0e8fb9ea54",  # check_questions_v2.py _read_jsonl_objects: swap order | ValueError, RecursionError -> RecursionError, ValueError
 ]
+
+[[accepted]]
+reason = "Order inside DESCRIBED_TERMS and the two-figure tuple has no effect on behavior, because both are only scanned with membership and any() checks."
+ids = [
+  "06823bafb4",  # check_questions_v2.py module: swap order | "asset", "liability" -> "liability", "asset"
+  "273249d426",  # check_questions_v2.py module: swap order | "liability", "liabilities" -> "liabilities", "liability"
+  "ef9d10d2c1",  # check_questions_v2.py module: swap order | "liabilities", "equity" -> "equity", "liabilities"
+  "07bd50307e",  # check_questions_v2.py module: swap order | "equity", "ratio" -> "ratio", "equity"
+  "2c4032acaf",  # check_questions_v2.py module: swap order | "ratio", "margin" -> "margin", "ratio"
+  "dc82b1053c",  # check_questions_v2.py module: swap order | "margin", "income" -> "income", "margin"
+  "8b8b9425e1",  # check_questions_v2.py module: swap order | "income", "revenue" -> "revenue", "income"
+  "4e10afeb0c",  # check_questions_v2.py module: swap order | "revenue", "balance sheet" -> "balance sheet", "revenue"
+  "fd84207102",  # check_questions_v2.py module: swap order | "balance sheet", "cash flow" -> "cash flow", "balance sheet"
+  "ba4c000259",  # check_questions_v2.py module: swap order | "cash flow", "net worth" -> "net worth", "cash flow"
+  "6f7ba9da35",  # check_questions_v2.py module: swap order | "net worth", "liquidity" -> "liquidity", "net worth"
+  "253310d8de",  # check_questions_v2.py module: swap order | "liquidity", "solvency" -> "solvency", "liquidity"
+  "1e6d1a5a97",  # check_questions_v2.py module: swap order | "solvency", "leverage" -> "leverage", "solvency"
+  "8f7cb9060a",  # check_questions_v2.py module: swap order | "leverage", "roa" -> "roa", "leverage"
+  "7ce37c3df8",  # check_questions_v2.py _spec_figures: swap order | spec.metric, spec.first_metric -> spec.first_metric, spec.metric
+]
+
+[[accepted]]
+reason = "Non-contractual error labels and CLI help text for --briefs in check_questions_v2.py."
+ids = [
+  "d9fb2097fe",  # check_questions_v2.py load_briefs: other text | "briefs" -> 'briefs~'
+  "02cc47fbb9",  # check_questions_v2.py load_briefs: other text | "briefs" -> 'briefs~'
+  "16e89cff81",  # check_questions_v2.py _build_parser: other text | "Briefs JSONL file" -> 'Briefs JSONL file~'
+]

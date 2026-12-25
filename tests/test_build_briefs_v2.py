@@ -19,18 +19,24 @@ import build_briefs_v2  # noqa: E402
 EXPECTED_STYLES: list[tuple[str, str]] = [
     ("chat", "A short chat message to a coworker. Informal. Two sentences are fine."),
     ("email", "A polite request inside an email, with one sentence of context first."),
-    (
-        "plain",
-        "Everyday words, for someone without finance training. Do not use accounting terms or the usual name of the figure or ratio: describe it.",
-    ),
-    (
-        "analyst",
-        "Finance shorthand, as one analyst writes to another. Abbreviations are fine if they have only one meaning.",
-    ),
+    ("voice", "A voice note turned into text: spoken, a little loose, still clear."),
+    ("analyst", "Short and dry, as one analyst writes to another."),
     ("order", "An instruction, not a question."),
     ("reversed", "First the companies and the date, and the request at the end."),
     ("reporter", "A journalist who checks a fact before publishing."),
     ("form", "A line in a task list: a title and the details, in fragments."),
+]
+
+EXPECTED_WORDS: list[tuple[str, str]] = [
+    ("usual", "Use one of the usual names of the figure."),
+    (
+        "other_name",
+        "Use none of the usual names of the figure. Use another name that finance people accept for exactly the same figure.",
+    ),
+    (
+        "described",
+        "Do not name the figure and do not use finance terms. Say in everyday words what it measures.",
+    ),
 ]
 
 EXPECTED_METRIC_NAMES: dict[str, str] = {
@@ -50,7 +56,17 @@ EXPECTED_METRIC_NAMES: dict[str, str] = {
     "net_margin": "net margin",
 }
 
-BRIEF_KEYS = {"id", "style", "style_text", "ask", "when", "companies"}
+BRIEF_KEY_ORDER = [
+    "id",
+    "style",
+    "style_text",
+    "words",
+    "words_text",
+    "ask",
+    "when",
+    "companies",
+]
+BRIEF_KEYS = set(BRIEF_KEY_ORDER)
 
 
 def _make_spec_dict(
@@ -130,18 +146,136 @@ def test_styles_sha256_assignment_cycles_all_eight_and_preserves_input_order(
     expected_by_id = {
         qid: EXPECTED_STYLES[pos % 8] for pos, qid in enumerate(sorted_ids)
     }
+    sorted_for_words = sorted(
+        specs,
+        key=lambda s: (
+            s["block"],
+            s["type"],
+            build_benchmark.sha256_text(f"{seed}:v2:words:{s['id']}"),
+        ),
+    )
+    expected_words_by_id = {
+        s["id"]: EXPECTED_WORDS[pos % 3] for pos, s in enumerate(sorted_for_words)
+    }
 
     seen_styles = set()
+    seen_words = set()
     for brief in briefs:
+        assert list(brief.keys()) == BRIEF_KEY_ORDER
         assert set(brief.keys()) == BRIEF_KEYS
         exp_style, exp_text = expected_by_id[brief["id"]]
         assert brief["style"] == exp_style
         assert brief["style_text"] == exp_text
+        exp_words, exp_words_text = expected_words_by_id[brief["id"]]
+        assert brief["words"] == exp_words
+        assert brief["words_text"] == exp_words_text
         assert brief["when"] == "31 December 2025"
         seen_styles.add(exp_style)
+        seen_words.add(exp_words)
 
     assert len(seen_styles) == 8
+    assert len(seen_words) == 3
     assert build_briefs_v2.ROOT == REPO
+
+
+def test_words_distribution_balanced_per_type_continuous_and_order_independent(
+    tmp_path: Path,
+) -> None:
+    # Mix blocks D and R with types whose sizes are NOT multiples of 3 so that:
+    # - block sorting ("D" before "R") matters even though "calculation" < "count",
+    # - type sorting within a block matters,
+    # - counter does NOT reset across types (balanced overall AND max diff 1 per type).
+    specs: list[dict[str, Any]] = []
+    # Block D: 4 count, 4 cross, 4 restated, 4 trap, 4 two_step (20 total)
+    for i in range(4):
+        specs.append(
+            _make_spec_dict(
+                f"d-cnt-{i}", block="D", qtype="count", metric="net_income", condition="negative"
+            )
+        )
+        specs.append(
+            _make_spec_dict(f"d-crs-{i}", block="D", qtype="cross", source="both", metric="asset_growth")
+        )
+        specs.append(
+            _make_spec_dict(f"d-rst-{i}", block="D", qtype="restated", source="cvm", metric="revenue", date="2024-12-31")
+        )
+        specs.append(
+            _make_spec_dict(f"d-trp-{i}", block="D", qtype="trap", metric="current_ratio", first_metric="total_assets")
+        )
+        specs.append(
+            _make_spec_dict(f"d-two-{i}", block="D", qtype="two_step", metric="current_ratio", first_metric="equity")
+        )
+    # Block R: 10 calculation, 10 comparison, 10 direct, 10 no_answer (40 total)
+    for i in range(10):
+        specs.append(_make_spec_dict(f"r-cal-{i}", block="R", qtype="calculation", metric="current_ratio"))
+        specs.append(_make_spec_dict(f"r-cmp-{i}", block="R", qtype="comparison", metric="total_assets"))
+        specs.append(_make_spec_dict(f"r-dir-{i}", block="R", qtype="direct", metric="total_assets"))
+        specs.append(_make_spec_dict(f"r-noa-{i}", block="R", qtype="no_answer", metric="current_ratio"))
+
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "briefs_a.jsonl"
+    assert build_briefs_v2.build_briefs(root, specs_path, out_path) == 60
+    briefs_a = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+
+    # Exact deterministic assignment matches (block, type, sha256("{seed}:v2:words:{id}"))
+    seed = build_benchmark.load_seed(root / "data" / "manifest.json")
+    ordered = sorted(
+        specs,
+        key=lambda s: (
+            s["block"],
+            s["type"],
+            build_benchmark.sha256_text(f"{seed}:v2:words:{s['id']}"),
+        ),
+    )
+    expected_map = {s["id"]: EXPECTED_WORDS[idx % 3] for idx, s in enumerate(ordered)}
+    by_id_a = {b["id"]: (b["words"], b["words_text"]) for b in briefs_a}
+    assert by_id_a == expected_map
+
+    # Overall counts are equal (20 each)
+    overall_counts = {g: sum(1 for b in briefs_a if b["words"] == g) for g, _ in EXPECTED_WORDS}
+    assert overall_counts == {"usual": 20, "other_name": 20, "described": 20}
+
+    # Within every (block, type), max difference between the three groups is at most 1
+    spec_by_id = {s["id"]: s for s in specs}
+    groups_by_type: dict[tuple[str, str], dict[str, int]] = {}
+    for b in briefs_a:
+        sp = spec_by_id[b["id"]]
+        key = (sp["block"], sp["type"])
+        bucket = groups_by_type.setdefault(key, {"usual": 0, "other_name": 0, "described": 0})
+        bucket[b["words"]] += 1
+    for counts in groups_by_type.values():
+        assert max(counts.values()) - min(counts.values()) <= 1
+
+    # Reversing input file order changes output line order, NOT any id's words or style
+    reversed_specs = list(reversed(specs))
+    rev_path = tmp_path / "specs_rev.jsonl"
+    rev_path.write_text(
+        "\n".join(json.dumps(s, ensure_ascii=False) for s in reversed_specs) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    out_rev = tmp_path / "briefs_rev.jsonl"
+    assert build_briefs_v2.build_briefs(root, rev_path, out_rev) == 60
+    briefs_rev = [json.loads(line) for line in out_rev.read_text(encoding="utf-8").splitlines()]
+    assert [b["id"] for b in briefs_rev] == [s["id"] for s in reversed_specs]
+    assert {b["id"]: b for b in briefs_rev} == {b["id"]: b for b in briefs_a}
+
+    # Verify block precedes type in sort order even when same qtype exists in both blocks
+    same_type_specs = [
+        _make_spec_dict("id-r-1", block="R", qtype="direct", metric="total_assets"),
+        _make_spec_dict("id-d-1", block="D", qtype="direct", metric="total_assets"),
+        _make_spec_dict("id-r-2", block="R", qtype="direct", metric="total_assets"),
+    ]
+    _, st_specs_path = _write_root_and_specs(tmp_path / "same_type", same_type_specs)
+    st_out = tmp_path / "same_type" / "briefs.jsonl"
+    build_briefs_v2.build_briefs(tmp_path / "same_type" / "repo", st_specs_path, st_out)
+    st_briefs = {
+        b["id"]: b["words"]
+        for b in (json.loads(line) for line in st_out.read_text(encoding="utf-8").splitlines())
+    }
+    # Block D item must come first (index 0 -> usual), regardless of hash vs block R items
+    assert st_briefs["id-d-1"] == "usual"
+    assert set(st_briefs.values()) == {"usual", "other_name", "described"}
 
 
 def test_preserves_unsorted_input_order_not_id_order(tmp_path: Path) -> None:

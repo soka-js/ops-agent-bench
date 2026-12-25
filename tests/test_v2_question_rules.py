@@ -22,6 +22,16 @@ SPEC = {
     "date": "2024-12-31",
     "companies": [{"source": "cvm", "company_id": "11.111.111/0001-11", "name": "ALFA S.A."}],
 }
+BRIEF = {
+    "id": "v2-dev-901",
+    "style": "chat",
+    "style_text": "A short chat message to a coworker. Informal. Two sentences are fine.",
+    "words": "usual",
+    "words_text": "Use one of the usual names of the figure.",
+    "ask": "By how much the equity for 2024 changed between the 2024 filing and the 2025 filing.",
+    "when": "31 December 2024",
+    "companies": ["ALFA S.A."],
+}
 QUESTION = {
     "id": "v2-dev-901",
     "question": "How far did equity at ALFA S.A. for 2024 move between the 2024 and 2025 filings?",
@@ -39,8 +49,21 @@ def _write_with_lone_cr(path: Path, record: dict[str, object]) -> Path:
 def test_check_does_not_split_a_line_at_a_lone_carriage_return(tmp_path: Path) -> None:
     specs = _write_with_lone_cr(tmp_path / "specs.jsonl", SPEC)
     questions = _write_with_lone_cr(tmp_path / "questions.jsonl", QUESTION)
+    briefs_path = _write_with_lone_cr(tmp_path / "briefs.jsonl", BRIEF)
     out = tmp_path / "out.jsonl"
-    code = check.main(["text", "--specs", str(specs), "--questions", str(questions), "--out", str(out)])
+    code = check.main(
+        [
+            "text",
+            "--specs",
+            str(specs),
+            "--questions",
+            str(questions),
+            "--briefs",
+            str(briefs_path),
+            "--out",
+            str(out),
+        ]
+    )
     assert code == 0
     assert out.read_bytes() == b""
 
