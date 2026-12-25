@@ -43,12 +43,22 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
 - **V9. Qué se afirma.** Antes del examen se fija una sola comparación principal: un modelo contra `lexical` ajustada,
   sobre las 300 de `v2`, con McNemar y p < 0,05. Lo demás, por bloque o por tipo, es descriptivo.
 
+- **V10. Reglas de la casa.** Una persona no define cada razón cuando pregunta. Las definiciones van en
+  `prompts/house_rules.md` y no en la pregunta: qué informe se usa, qué utilidad y qué patrimonio, cómo se calcula cada
+  razón y en qué unidad se responde. Dicen lo mismo que definía `v1`. Las reciben igual quien escribe, quien comprueba,
+  el agente y la línea base.
+- **V11. Ocho estilos,** repartidos por igual con la semilla: chat, correo, palabras de todos los días, jerga de analista,
+  orden, al revés, periodista y lista de tareas. Los encargos, las instrucciones y las comprobaciones quedan en el repo.
+- **V12. Primero las de ajuste.** Se escriben y se comprueban las 60 de ajuste, SOKA las lee, y con lo aprendido se
+  escriben las 300 de examen. Después de eso las instrucciones no cambian.
+
 ## Alternativa
 - **V1.** Una sola mezcla, sin separar qué falla por la redacción y qué por la dificultad.
 - **V2.** Solo tres tipos, con más preguntas de cada uno.
 - **V3.** Preguntas en portugués para las empresas de Brasil. Queda para después: cambiaría dos cosas a la vez.
 - **V4.** Que las escriba SOKA a mano: 360 preguntas.
 - **V5.** Botar las dudosas.
+- **V10.** Poner cada definición dentro de la pregunta, como en `v1`: textos largos y parecidos entre sí.
 - **V8.** No tocar `lexical`. Sería competir contra un rival preparado para otro examen.
 
 ## Consecuencias
@@ -62,4 +72,4 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
 - El costo de correr al agente no se ha medido. Se mide con las 60 de ajuste antes de gastar en el examen.
 
 ## Estado
-aprobada 2026-12-25
+aprobada 2026-12-25. V10 a V12 se agregaron ese mismo día, antes de escribir la primera pregunta.
