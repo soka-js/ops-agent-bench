@@ -601,3 +601,76 @@ ids = [
   "1361580b01",  # build_specs_v2.py build_specs: swap order | "exam", "dev" -> "dev", "exam"
   "1e708a5ae2",  # build_specs_v2.py build_specs: swap order | *block_r[split], *block_d[split] -> *block_d[split], *block_r[split]
 ]
+
+[[accepted]]
+reason = "Order inside membership checks, any() scans, and except tuples has no effect on behavior in Python."
+ids = [
+  "9de6385247",  # build_briefs_v2.py _parse_spec_line: swap order | "R", "D" -> "D", "R"
+  "0be63add28",  # build_briefs_v2.py format_ask: swap order | "direct", "calculation" -> "calculation", "direct"
+  "b5afce2da4",  # build_briefs_v2.py format_ask: swap order | "calculation", "no_answer" -> "no_answer", "calculation"
+  "ad12c238e9",  # build_briefs_v2.py format_ask: swap order | "comparison", "cross" -> "cross", "comparison"
+  "c223c6b729",  # build_briefs_v2.py format_ask: swap order | "two_step", "trap" -> "trap", "two_step"
+  "54ad8f2af7",  # build_briefs_v2.py main: swap order | BriefError, BenchmarkError -> BenchmarkError, BriefError
+  "1d55c9b876",  # build_briefs_v2.py main: swap order | BenchmarkError, OSError -> OSError, BenchmarkError
+  "c6f49557f8",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[0], FORBIDDEN_PHRASES[1]
+  "1f3c78b5f1",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[1], FORBIDDEN_PHRASES[2]
+  "9d6b19d809",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[2], FORBIDDEN_PHRASES[3]
+  "5d6e8b89f4",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[3], FORBIDDEN_PHRASES[4]
+  "1d23d80af2",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[4], FORBIDDEN_PHRASES[5]
+  "773d99bc69",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[5], FORBIDDEN_PHRASES[6]
+  "16c976cefc",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[6], FORBIDDEN_PHRASES[7]
+  "b815d9fd96",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[7], FORBIDDEN_PHRASES[8]
+  "42b3f3d6f2",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[8], FORBIDDEN_PHRASES[9]
+  "2d8022593f",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[9], FORBIDDEN_PHRASES[10]
+  "230c8b9226",  # check_questions_v2.py module: swap order | FORBIDDEN_PHRASES[10], FORBIDDEN_PHRASES[11]
+  "8596df1ecb",  # check_questions_v2.py load_specs: swap order | "R", "D" -> "D", "R"
+  "1bf09acaff",  # check_questions_v2.py load_specs: swap order | "sec", "cvm" -> "cvm", "sec"
+  "5c484024d8",  # check_questions_v2.py _check_single_question_text: swap order | str(parsed_date.year), "2025" -> "2025", str(parsed_date.year)
+  "ae94fb04a7",  # check_questions_v2.py main: swap order | CheckInputError, OSError -> OSError, CheckInputError
+]
+
+[[accepted]]
+reason = "Another check or cleanup guard gives the exact same result: format_ask rejects non-string qtype with BriefError, and tmp_path always exists when set while unlink OSError is caught inside cleanup."
+ids = [
+  "85f186e246",  # build_briefs_v2.py _parse_spec_line: drop condition 1 | not isinstance(qtype, str)
+  "df8bbe1978",  # build_briefs_v2.py _write_jsonl_atomic: drop condition 2 | tmp_path is not None and tmp_path.exists() -> (tmp_path is not None)
+  "7ae4f4b61c",  # check_questions_v2.py _write_jsonl_atomic: drop condition 2 | tmp_path is not None and tmp_path.exists() -> (tmp_path is not None)
+]
+
+[[accepted]]
+reason = "Semantically identical normalization: 'May~'[:3] is still 'may' so the 3-letter month alternation matches identically, and replacing every digit run with '0~' instead of '0' induces the exact same skeleton equivalence classes and 5-word prefixes."
+ids = [
+  "378606111c",  # check_questions_v2.py module: other text | "May" -> 'May~'
+  "e75128b433",  # check_questions_v2.py _check_single_question_text: other text | "0" -> '0~'
+]
+
+[[accepted]]
+reason = "Equivalent in Python or non-contractual CLI/error text: encoding name normalization ('utf-8~' maps to utf_8), temporary file prefixes, error line numbers, error labels, and argparse help strings."
+ids = [
+  "1f00ec2e60",  # build_briefs_v2.py load_specs: other text | "utf-8" -> 'utf-8~'
+  "f737e644e1",  # build_briefs_v2.py load_specs: minus one | 1 -> 0
+  "f234ba0f5f",  # build_briefs_v2.py load_specs: plus one | 1 -> 2
+  "7890a8ecbf",  # build_briefs_v2.py _write_jsonl_atomic: other text | "utf-8" -> 'utf-8~'
+  "658da5cd01",  # build_briefs_v2.py _write_jsonl_atomic: other text | ".briefs_v2_tmp_" -> '.briefs_v2_tmp_~'
+  "c29381495b",  # build_briefs_v2.py main: other text | description
+  "37b0d635a4",  # build_briefs_v2.py main: other text | --specs help
+  "36247be016",  # build_briefs_v2.py main: other text | --out help
+  "6da22c257a",  # check_questions_v2.py _read_jsonl_objects: other text | "utf-8" -> 'utf-8~'
+  "05917c8753",  # check_questions_v2.py _read_jsonl_objects: minus one | 1 -> 0
+  "343bef535b",  # check_questions_v2.py _read_jsonl_objects: plus one | 1 -> 2
+  "56a8c087c9",  # check_questions_v2.py load_specs: other text | "specs" -> 'specs~'
+  "b6e918ebf8",  # check_questions_v2.py load_questions: other text | "questions" -> 'questions~'
+  "21857b32e8",  # check_questions_v2.py load_questions: other text | "questions" -> 'questions~'
+  "90f0d6cdbf",  # check_questions_v2.py load_readings: other text | "readings" -> 'readings~'
+  "fb7431570e",  # check_questions_v2.py load_readings: other text | "readings" -> 'readings~'
+  "85a6133a55",  # check_questions_v2.py _write_jsonl_atomic: other text | "utf-8" -> 'utf-8~'
+  "1dafd9006a",  # check_questions_v2.py _write_jsonl_atomic: other text | ".check_v2_tmp_" -> '.check_v2_tmp_~'
+  "450d38d776",  # check_questions_v2.py _build_parser: other text | text subparser help
+  "446c439440",  # check_questions_v2.py _build_parser: other text | text --specs help
+  "43d4551095",  # check_questions_v2.py _build_parser: other text | text --questions help
+  "70ba1d6028",  # check_questions_v2.py _build_parser: other text | text --out help
+  "4335f60ce3",  # check_questions_v2.py _build_parser: other text | reading subparser help
+  "514183eed9",  # check_questions_v2.py _build_parser: other text | reading --specs help
+  "9c3d59aa32",  # check_questions_v2.py _build_parser: other text | reading --readings help
+  "a0b1635eba",  # check_questions_v2.py _build_parser: other text | reading --out help
+]

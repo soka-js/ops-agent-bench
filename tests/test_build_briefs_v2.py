@@ -1,0 +1,593 @@
+"""Unit and integration tests for scripts/build_briefs_v2.py (synthetic data only)."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import FrozenInstanceError
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import build_benchmark  # noqa: E402
+import build_briefs_v2  # noqa: E402
+
+EXPECTED_STYLES: list[tuple[str, str]] = [
+    ("chat", "A short chat message to a coworker. Informal. Two sentences are fine."),
+    ("email", "A polite request inside an email, with one sentence of context first."),
+    (
+        "plain",
+        "Everyday words, for someone without finance training. Do not use accounting terms or the usual name of the figure or ratio: describe it.",
+    ),
+    (
+        "analyst",
+        "Finance shorthand, as one analyst writes to another. Abbreviations are fine if they have only one meaning.",
+    ),
+    ("order", "An instruction, not a question."),
+    ("reversed", "First the companies and the date, and the request at the end."),
+    ("reporter", "A journalist who checks a fact before publishing."),
+    ("form", "A line in a task list: a title and the details, in fragments."),
+]
+
+EXPECTED_METRIC_NAMES: dict[str, str] = {
+    "total_assets": "total assets",
+    "total_assets_prev": "total assets",
+    "current_assets": "total current assets",
+    "current_liabilities": "total current liabilities",
+    "equity": "equity",
+    "cash": "cash and cash equivalents on the balance sheet",
+    "net_income": "net income of the year",
+    "operating_cash_flow": "net cash from operating activities over the year",
+    "revenue": "net revenue of the year",
+    "current_ratio": "current ratio",
+    "return_on_assets": "return on assets",
+    "equity_ratio": "equity ratio",
+    "asset_growth": "growth of total assets over the year",
+    "net_margin": "net margin",
+}
+
+BRIEF_KEYS = {"id", "style", "style_text", "ask", "when", "companies"}
+
+
+def _make_spec_dict(
+    qid: str = "v2-dev-001",
+    *,
+    block: str = "R",
+    qtype: str = "direct",
+    source: str = "sec",
+    metric: str = "total_assets",
+    first_metric: str | None = None,
+    condition: str | None = None,
+    date: str = "2025-12-31",
+    companies: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    if companies is None:
+        companies = [
+            {
+                "source": "sec" if source != "cvm" else "cvm",
+                "company_id": "123456" if source != "cvm" else "12.345.678/0001-90",
+                "name": "ACME CORP",
+            }
+        ]
+    return {
+        "id": qid,
+        "block": block,
+        "type": qtype,
+        "source": source,
+        "metric": metric,
+        "first_metric": first_metric,
+        "condition": condition,
+        "date": date,
+        "companies": companies,
+    }
+
+
+def _write_root_and_specs(
+    tmp_path: Path,
+    specs: list[dict[str, Any]],
+    manifest_text: str = '{"seed": "briefs-test"}\n',
+) -> tuple[Path, Path]:
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "manifest.json").write_bytes(manifest_text.encode("utf-8"))
+    specs_path = tmp_path / "specs.jsonl"
+    content = "\n".join(json.dumps(s, ensure_ascii=False) for s in specs)
+    if content:
+        content += "\n"
+    specs_path.write_text(content, encoding="utf-8", newline="\n")
+    return root, specs_path
+
+
+# ------------------------------------------------------------------ styles & order
+
+
+def test_styles_sha256_assignment_cycles_all_eight_and_preserves_input_order(
+    tmp_path: Path,
+) -> None:
+    specs = [_make_spec_dict(f"v2-test-{i:03d}") for i in range(1, 18)]
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "a" / "b" / "briefs.jsonl"
+
+    count = build_briefs_v2.build_briefs(root, specs_path, out_path)
+    assert count == 17
+
+    raw = out_path.read_bytes()
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+
+    briefs = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+    assert [b["id"] for b in briefs] == [s["id"] for s in specs]
+
+    seed = build_benchmark.load_seed(root / "data" / "manifest.json")
+    sorted_ids = sorted(
+        (s["id"] for s in specs),
+        key=lambda qid: build_benchmark.sha256_text(f"{seed}:v2:style:{qid}"),
+    )
+    expected_by_id = {
+        qid: EXPECTED_STYLES[pos % 8] for pos, qid in enumerate(sorted_ids)
+    }
+
+    seen_styles = set()
+    for brief in briefs:
+        assert set(brief.keys()) == BRIEF_KEYS
+        exp_style, exp_text = expected_by_id[brief["id"]]
+        assert brief["style"] == exp_style
+        assert brief["style_text"] == exp_text
+        assert brief["when"] == "31 December 2025"
+        seen_styles.add(exp_style)
+
+    assert len(seen_styles) == 8
+    assert build_briefs_v2.ROOT == REPO
+
+
+# ------------------------------------------------------------------ metrics & ask
+
+
+@pytest.mark.parametrize("metric,expected_name", list(EXPECTED_METRIC_NAMES.items()))
+def test_all_metric_names_in_direct_ask(
+    tmp_path: Path, metric: str, expected_name: str
+) -> None:
+    root, specs_path = _write_root_and_specs(
+        tmp_path, [_make_spec_dict("v2-m-001", qtype="direct", metric=metric)]
+    )
+    out_path = tmp_path / "briefs.jsonl"
+    build_briefs_v2.build_briefs(root, specs_path, out_path)
+    brief = json.loads(out_path.read_text(encoding="utf-8").splitlines()[0])
+    assert brief["ask"] == f"The {expected_name} of the company."
+
+
+def test_ask_for_every_type_and_indistinguishability(tmp_path: Path) -> None:
+    specs = [
+        _make_spec_dict("id-01", block="R", qtype="direct", metric="cash"),
+        _make_spec_dict("id-02", block="R", qtype="calculation", metric="current_ratio"),
+        _make_spec_dict("id-03", block="R", qtype="no_answer", metric="current_ratio"),
+        _make_spec_dict("id-04", block="R", qtype="comparison", metric="equity_ratio"),
+        _make_spec_dict("id-05", block="D", qtype="cross", source="both", metric="asset_growth"),
+        _make_spec_dict(
+            "id-06",
+            block="D",
+            qtype="two_step",
+            metric="current_ratio",
+            first_metric="total_assets",
+        ),
+        _make_spec_dict(
+            "id-07",
+            block="D",
+            qtype="trap",
+            metric="current_ratio",
+            first_metric="total_assets",
+        ),
+        _make_spec_dict(
+            "id-08",
+            block="D",
+            qtype="restated",
+            source="cvm",
+            metric="revenue",
+            date="2024-12-31",
+        ),
+        _make_spec_dict(
+            "id-09",
+            block="D",
+            qtype="count",
+            metric="net_income",
+            condition="negative",
+        ),
+        _make_spec_dict(
+            "id-10",
+            block="D",
+            qtype="count",
+            metric="operating_cash_flow",
+            condition="negative",
+        ),
+        _make_spec_dict(
+            "id-11",
+            block="D",
+            qtype="count",
+            metric="asset_growth",
+            condition="negative",
+        ),
+    ]
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "briefs.jsonl"
+    build_briefs_v2.build_briefs(root, specs_path, out_path)
+    briefs = {
+        b["id"]: b
+        for b in (
+            json.loads(line)
+            for line in out_path.read_text(encoding="utf-8").splitlines()
+        )
+    }
+
+    assert briefs["id-01"]["ask"] == "The cash and cash equivalents on the balance sheet of the company."
+    assert briefs["id-02"]["ask"] == "The current ratio of the company."
+    assert briefs["id-03"]["ask"] == briefs["id-02"]["ask"]
+    assert briefs["id-04"]["ask"] == "Which of the companies has the highest equity ratio."
+    assert briefs["id-05"]["ask"] == "Which of the companies has the highest growth of total assets over the year."
+    assert briefs["id-06"]["ask"] == (
+        "Two steps. First, find the company with the highest total assets. "
+        "Then, the current ratio of that company."
+    )
+    assert briefs["id-07"]["ask"] == briefs["id-06"]["ask"]
+    assert briefs["id-08"]["ask"] == (
+        "By how much the net revenue of the year for 2024 changed "
+        "between the 2024 filing and the 2025 filing."
+    )
+    assert briefs["id-09"]["ask"] == (
+        "How many of the companies lost money in the year, with negative net income."
+    )
+    assert briefs["id-10"]["ask"] == (
+        "How many of the companies had negative net cash from operating activities in the year."
+    )
+    assert briefs["id-11"]["ask"] == (
+        "How many of the companies ended the year with fewer total assets than they started."
+    )
+
+    # Identical fields except id/style between calculation & no_answer, and two_step & trap
+    for key in ("ask", "when", "companies"):
+        assert briefs["id-02"][key] == briefs["id-03"][key]
+        assert briefs["id-06"][key] == briefs["id-07"][key]
+
+
+# ------------------------------------------------------------------ when & companies
+
+
+@pytest.mark.parametrize(
+    "date_iso,expected_when",
+    [
+        ("2025-01-01", "1 January 2025"),
+        ("2025-02-28", "28 February 2025"),
+        ("2025-03-05", "5 March 2025"),
+        ("2025-04-09", "9 April 2025"),
+        ("2025-05-31", "31 May 2025"),
+        ("2025-06-30", "30 June 2025"),
+        ("2025-07-04", "4 July 2025"),
+        ("2025-08-15", "15 August 2025"),
+        ("2025-09-30", "30 September 2025"),
+        ("2025-10-02", "2 October 2025"),
+        ("2025-11-30", "30 November 2025"),
+        ("2025-12-31", "31 December 2025"),
+    ],
+)
+def test_when_formats_all_months_and_strips_leading_zero(
+    date_iso: str, expected_when: str
+) -> None:
+    assert build_briefs_v2.format_when(date_iso) == expected_when
+
+
+def test_companies_whitespace_collapse_utf8_and_block_r_vs_d(tmp_path: Path) -> None:
+    specs = [
+        _make_spec_dict(
+            "r-sec",
+            block="R",
+            qtype="direct",
+            source="sec",
+            companies=[{"source": "sec", "company_id": "1959604", "name": "  ALPHA   BETA   INC. "}],
+        ),
+        _make_spec_dict(
+            "r-cvm",
+            block="R",
+            qtype="direct",
+            source="cvm",
+            companies=[
+                {
+                    "source": "cvm",
+                    "company_id": "01.027.058/0001-91",
+                    "name": "CIELO S.A. -  INSTITUIÇÃO  DE PAGAMENTO",
+                }
+            ],
+        ),
+        _make_spec_dict(
+            "d-both",
+            block="D",
+            qtype="cross",
+            source="both",
+            metric="asset_growth",
+            companies=[
+                {"source": "cvm", "company_id": "43.948.405/0001-69", "name": "LUPO   S.A."},
+                {"source": "sec", "company_id": "1513363", "name": "FIDUS  INVESTMENT CORP"},
+            ],
+        ),
+    ]
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "briefs.jsonl"
+    build_briefs_v2.build_briefs(root, specs_path, out_path)
+
+    raw_text = out_path.read_text(encoding="utf-8")
+    assert "INSTITUIÇÃO" in raw_text
+    assert "\\u00c7" not in raw_text
+    assert "\\u00c3" not in raw_text
+
+    briefs = {b["id"]: b for b in (json.loads(line) for line in raw_text.splitlines())}
+    assert briefs["r-sec"]["companies"] == ["ALPHA BETA INC. (CIK 1959604)"]
+    assert briefs["r-cvm"]["companies"] == [
+        "CIELO S.A. - INSTITUIÇÃO DE PAGAMENTO (CNPJ 01.027.058/0001-91)"
+    ]
+    assert briefs["d-both"]["companies"] == ["LUPO S.A.", "FIDUS INVESTMENT CORP"]
+    assert briefs["r-sec"]["when"] == "31 December 2025"
+
+    # Writing into an already-existing output directory works (exist_ok=True)
+    out_path2 = tmp_path / "briefs_second.jsonl"
+    assert build_briefs_v2.build_briefs(root, specs_path, out_path2) == 3
+    assert out_path2.is_file()
+
+
+def test_dataclasses_are_immutable(tmp_path: Path) -> None:
+    _, specs_path = _write_root_and_specs(tmp_path, [_make_spec_dict("v2-imm-001")])
+    loaded = build_briefs_v2.load_specs(specs_path)
+    with pytest.raises(FrozenInstanceError):
+        loaded[0].block = "D"  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        loaded[0].companies[0].name = "OTHER"  # type: ignore[misc]
+
+
+# ------------------------------------------------------------------ CLI, silence, atomic writes
+
+
+def test_cli_outputs_only_counts_and_refuses_existing_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret_company = "UNIQUE SECRET COMPANY NAME S.A."
+    specs = [
+        _make_spec_dict(
+            "v2-s-001",
+            companies=[{"source": "cvm", "company_id": "11.222.333/0001-44", "name": secret_company}],
+        )
+    ]
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "nested" / "briefs.jsonl"
+
+    rc = build_briefs_v2.main(
+        ["--specs", str(specs_path), "--out", str(out_path)],
+        root=root,
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert captured.out == "OK  wrote 1 briefs\n"
+    assert captured.err == ""
+    assert secret_company not in captured.out
+    assert "11.222.333/0001-44" not in captured.out
+
+    original_bytes = out_path.read_bytes()
+    with pytest.raises(build_briefs_v2.BriefError, match="already exists"):
+        build_briefs_v2.build_briefs(root, tmp_path / "does_not_even_exist.jsonl", out_path)
+    rc_existing = build_briefs_v2.main(
+        ["--specs", str(specs_path), "--out", str(out_path)],
+        root=root,
+    )
+    assert rc_existing == 1
+    captured_err = capsys.readouterr()
+    assert captured_err.out == ""
+    assert "FAIL" in captured_err.err
+    assert secret_company not in captured_err.err
+    assert out_path.read_bytes() == original_bytes
+
+    # Missing required CLI arguments exits with argparse code 2
+    with pytest.raises(SystemExit) as exc_specs:
+        build_briefs_v2.main(["--out", str(tmp_path / "x.jsonl")], root=root)
+    assert exc_specs.value.code == 2
+    with pytest.raises(SystemExit) as exc_out:
+        build_briefs_v2.main(["--specs", str(specs_path)], root=root)
+    assert exc_out.value.code == 2
+
+    # Script entry point works via subprocess
+    proc = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "build_briefs_v2.py"), "--specs", str(tmp_path / "missing.jsonl"), "--out", str(tmp_path / "sub.jsonl")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 1
+    assert "FAIL" in proc.stderr
+
+
+def test_failed_write_leaves_no_output_and_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, specs_path = _write_root_and_specs(tmp_path, [_make_spec_dict("v2-w-001")])
+    out_dir = tmp_path / "out"
+    out_path = out_dir / "briefs.jsonl"
+
+    def boom_rename(self: Path, target: Path) -> Path:
+        raise OSError("simulated rename failure")
+
+    monkeypatch.setattr(Path, "rename", boom_rename)
+    rc = build_briefs_v2.main(
+        ["--specs", str(specs_path), "--out", str(out_path)],
+        root=root,
+    )
+    assert rc == 1
+    assert not out_path.exists()
+    assert list(out_dir.iterdir()) == []
+    assert "FAIL" in capsys.readouterr().err
+
+
+def test_failed_write_midstream_cleans_up_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, specs_path = _write_root_and_specs(tmp_path, [_make_spec_dict("v2-w-002")])
+    out_dir = tmp_path / "out"
+    out_path = out_dir / "briefs.jsonl"
+
+    real_ntf = build_briefs_v2.tempfile.NamedTemporaryFile
+
+    class FailingFile:
+        def __init__(self, wrapped: Any) -> None:
+            self._wrapped = wrapped
+            self.name = wrapped.name
+
+        def write(self, data: str) -> int:
+            self._wrapped.write(data[:5])
+            raise OSError("disk full")
+
+        def __enter__(self) -> FailingFile:
+            self._wrapped.__enter__()
+            return self
+
+        def __exit__(self, *exc: Any) -> bool:
+            return bool(self._wrapped.__exit__(*exc))
+
+    def failing_ntf(*args: Any, **kwargs: Any) -> FailingFile:
+        return FailingFile(real_ntf(*args, **kwargs))
+
+    monkeypatch.setattr(build_briefs_v2.tempfile, "NamedTemporaryFile", failing_ntf)
+    with pytest.raises(OSError, match="disk full"):
+        build_briefs_v2.build_briefs(root, specs_path, out_path)
+    assert not out_path.exists()
+    assert list(out_dir.iterdir()) == []
+
+
+def test_failed_tempfile_creation_and_cleanup_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, specs_path = _write_root_and_specs(tmp_path, [_make_spec_dict("v2-w-003")])
+    out_path = tmp_path / "out_open_fail" / "briefs.jsonl"
+
+    def boom_ntf(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("cannot create temp")
+
+    monkeypatch.setattr(build_briefs_v2.tempfile, "NamedTemporaryFile", boom_ntf)
+    with pytest.raises(OSError, match="cannot create temp"):
+        build_briefs_v2.build_briefs(root, specs_path, out_path)
+    assert not out_path.exists()
+
+    monkeypatch.undo()
+    out_path2 = tmp_path / "out_cleanup_fail" / "briefs.jsonl"
+    real_unlink = Path.unlink
+
+    def boom_rename(self: Path, target: Path) -> Path:
+        raise OSError("rename boom")
+
+    def boom_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise OSError("unlink boom")
+
+    monkeypatch.setattr(Path, "rename", boom_rename)
+    monkeypatch.setattr(Path, "unlink", boom_unlink)
+    with pytest.raises(OSError, match="rename boom") as exc_info:
+        build_briefs_v2.build_briefs(root, specs_path, out_path2)
+    assert any("cleanup failed" in note for note in getattr(exc_info.value, "__notes__", []))
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    for leftover in out_path2.parent.iterdir():
+        leftover.unlink()
+
+
+# ------------------------------------------------------------------ invalid inputs
+
+
+@pytest.mark.parametrize(
+    "raw_specs",
+    [
+        "",
+        "not json\n",
+        "[]\n",
+        json.dumps(list(build_briefs_v2.SPEC_KEYS)) + "\n",
+        json.dumps({"id": "only-id"}) + "\n",
+        json.dumps({**_make_spec_dict(), "extra": 1}) + "\n",
+        json.dumps(_make_spec_dict(qid="")) + "\n",
+        json.dumps(_make_spec_dict(qid="   ")) + "\n",
+        json.dumps({**_make_spec_dict(), "id": 123}) + "\n",
+        json.dumps(_make_spec_dict(qid="dup")) + "\n" + json.dumps(_make_spec_dict(qid="dup")) + "\n",
+        json.dumps(_make_spec_dict(block="X")) + "\n",
+        json.dumps(_make_spec_dict(qtype="unknown_type")) + "\n",
+        json.dumps(_make_spec_dict(block="D", qtype="unknown_type", metric="net_income", condition="negative")) + "\n",
+        json.dumps({**_make_spec_dict(), "type": 123}) + "\n",
+        json.dumps({**_make_spec_dict(), "type": []}) + "\n",
+        json.dumps({**_make_spec_dict(), "source": 123}) + "\n",
+        json.dumps({**_make_spec_dict(), "metric": 123}) + "\n",
+        json.dumps({**_make_spec_dict(), "metric": []}) + "\n",
+        json.dumps({**_make_spec_dict(), "first_metric": 123}) + "\n",
+        json.dumps({**_make_spec_dict(), "condition": 123}) + "\n",
+        json.dumps(_make_spec_dict(metric="unknown_metric")) + "\n",
+        json.dumps(_make_spec_dict(block="D", qtype="two_step", metric="current_ratio", first_metric=None)) + "\n",
+        json.dumps(_make_spec_dict(block="D", qtype="trap", metric="current_ratio", first_metric="bad_metric")) + "\n",
+        json.dumps(_make_spec_dict(block="D", qtype="count", metric="total_assets", condition="negative")) + "\n",
+        json.dumps(_make_spec_dict(block="D", qtype="count", metric="net_income", condition="positive")) + "\n",
+        json.dumps(_make_spec_dict(date="2025-13-01")) + "\n",
+        json.dumps(_make_spec_dict(date="2025/12/31")) + "\n",
+        json.dumps(_make_spec_dict(date="20251231")) + "\n",
+        json.dumps({**_make_spec_dict(), "date": 20251231}) + "\n",
+        json.dumps(_make_spec_dict(companies=[])) + "\n",
+        json.dumps({**_make_spec_dict(), "companies": "not-a-list"}) + "\n",
+        json.dumps({**_make_spec_dict(), "companies": 123}) + "\n",
+        json.dumps({**_make_spec_dict(), "companies": ["not-a-dict"]}) + "\n",
+        json.dumps({**_make_spec_dict(), "companies": [["source", "company_id", "name"]]}) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "1"}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "other", "company_id": "1", "name": "CO"}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "", "name": "CO"}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "   ", "name": "CO"}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": 123, "name": "CO"}])) + "\n",  # type: ignore[list-item]
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "1", "name": "   "}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "1", "name": 123}])) + "\n",  # type: ignore[list-item]
+    ],
+)
+def test_bad_specs_fail_loudly_without_creating_out(
+    tmp_path: Path, raw_specs: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "manifest.json").write_bytes(b'{"seed": "bad"}\n')
+    specs_path = tmp_path / "specs.jsonl"
+    specs_path.write_text(raw_specs, encoding="utf-8", newline="\n")
+    out_path = tmp_path / "briefs.jsonl"
+
+    rc = build_briefs_v2.main(["--specs", str(specs_path), "--out", str(out_path)], root=root)
+    assert rc == 1
+    assert not out_path.exists()
+    err = capsys.readouterr().err
+    assert "FAIL" in err
+    assert "ACME CORP" not in err
+
+
+def test_missing_specs_directory_non_utf8_and_load_specs_date(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    out_path = tmp_path / "briefs.jsonl"
+
+    rc = build_briefs_v2.main(
+        ["--specs", str(tmp_path / "nope.jsonl"), "--out", str(out_path)],
+        root=root,
+    )
+    assert rc == 1
+    assert not out_path.exists()
+    assert "FAIL" in capsys.readouterr().err
+
+    # Directory passed as --specs raises BriefError
+    with pytest.raises(build_briefs_v2.BriefError, match="missing specs file"):
+        build_briefs_v2.load_specs(tmp_path)
+
+    # Non-UTF-8 specs file raises BriefError
+    bad_utf8 = tmp_path / "bad_utf8.jsonl"
+    bad_utf8.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(build_briefs_v2.BriefError, match="UTF-8"):
+        build_briefs_v2.load_specs(bad_utf8)
+
+    # Invalid date is caught inside load_specs itself
+    bad_date = tmp_path / "bad_date.jsonl"
+    bad_date.write_text(json.dumps(_make_spec_dict(date="20251231")) + "\n", encoding="utf-8")
+    with pytest.raises(build_briefs_v2.BriefError):
+        build_briefs_v2.load_specs(bad_date)
