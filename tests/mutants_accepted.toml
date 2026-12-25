@@ -458,3 +458,69 @@ ids = [
   "b4cd739d18",  # baseline.py main: other text | "reconfigure" -> 'reconfigure~'
   "d126a3d7b9",  # baseline.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
 ]
+
+[[accepted]]
+reason = "Python adds the scripts folder to sys.path by itself, and stdout.reconfigure only affects console display."
+ids = [
+  "e57e87c7e4",  # agent.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
+  "a67eae2a58",  # agent.py module: always false | _SCRIPTS_DIR not in sys.path -> False
+  "a21f636709",  # agent.py module: always true | _SCRIPTS_DIR not in sys.path -> True
+  "895997156d",  # agent.py module: comparison | not in -> in
+  "0009d9dbba",  # agent.py module: delete statement | sys.path.insert(0, _SCRIPTS_DIR) -> pass
+  "536a4d45f2",  # agent.py module: plus one | 0 -> 1
+  "8eb044b89c",  # agent.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
+  "a2ddff422d",  # agent.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
+  "20b7ccb63a",  # agent.py main: other text | "reconfigure" -> 'reconfigure~'
+  "635f0e4f2e",  # agent.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
+  "91283972b6",  # agent.py main: other text | "utf-8" -> 'utf-8~'
+]
+
+[[accepted]]
+reason = "The same for Python: encoding name normalization, temporary file prefix, JSON pretty-print indent, membership/except/resume-check order, error line numbers, and argparse help/dest/choice order."
+ids = [
+  "68c3b3b71d",  # agent.py module: swap order | "model", "split" -> "split", "model"
+  "920a878e78",  # agent.py module: swap order | "split", "prompt_sha256" -> "prompt_sha256", "split"
+  "a9beb6b32d",  # agent.py module: swap order | "prompt_sha256", "questions_sha256" -> "questions_sha256", "prompt_sha256"
+  "71ff7814df",  # agent.py module: swap order | "questions_sha256", "store_sha256" -> "store_sha256", "questions_sha256"
+  "1df7895d26",  # agent.py _write_json_atomic: other text | ".run_tmp_" -> '.run_tmp_~'
+  "d3e62512d3",  # agent.py _write_json_atomic: minus one | 2 -> 1
+  "20b2e4cc64",  # agent.py _write_json_atomic: plus one | 2 -> 3
+  "5d4280f3f6",  # agent.py _write_json_atomic: other text | "utf-8" -> 'utf-8~'
+  "feb2ee3f80",  # agent.py _validate_run_name: swap order | ".", ".." -> "..", "."
+  "c35f4409a5",  # agent.py _run_git: other text | "utf-8" -> 'utf-8~'
+  "0559a63f94",  # agent.py load_questions: other text | "utf-8" -> 'utf-8~'
+  "ced28ae7d5",  # agent.py load_questions: minus one | 1 -> 0
+  "575c22843a",  # agent.py load_questions: plus one | 1 -> 2
+  "89ea732833",  # agent.py load_questions: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "b7d8a6bc2f",  # agent.py _RunRecorder.record_event: other text | "utf-8" -> 'utf-8~'
+  "09db516588",  # agent.py _RunRecorder.record_response: other text | "utf-8" -> 'utf-8~'
+  "c09d892843",  # agent.py _load_existing_responses: other text | "utf-8" -> 'utf-8~'
+  "10175a49ef",  # agent.py _load_existing_responses: minus one | 1 -> 0
+  "5823b30fff",  # agent.py _load_existing_responses: plus one | 1 -> 2
+  "5f0f50c864",  # agent.py _load_existing_responses: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "c4cf53954f",  # agent.py _load_existing_events: other text | "utf-8" -> 'utf-8~'
+  "e1c508228d",  # agent.py _load_existing_events: minus one | 1 -> 0
+  "6c64b52f53",  # agent.py _load_existing_events: plus one | 1 -> 2
+  "a6ea1e7b4c",  # agent.py _load_existing_events: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "e0d0b98d79",  # agent.py _load_resume_state: other text | "utf-8" -> 'utf-8~'
+  "d6b413d4d3",  # agent.py _load_resume_state: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "a84ed5e8dc",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
+  "837ed5cd1d",  # agent.py _build_parser: other text | "Run the financial Q&A agent on benchmark questions." -> 'Run the financial Q&A agent on benchmark questions.~'
+  "f8c5a41916",  # agent.py _build_parser: other text | "command" -> 'command~'
+  "3c1224c5d2",  # agent.py _build_parser: other text | "Run the agent on a benchmark split." -> 'Run the agent on a benchmark split.~'
+  "581c6fa4b6",  # agent.py _build_parser: other text | "Model name (e.g. 'no-answer')." -> "Model name (e.g. 'no-answer').~"
+  "5eea4c1924",  # agent.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
+  "1da0a0b498",  # agent.py _build_parser: other text | "Path to DuckDB store." -> 'Path to DuckDB store.~'
+  "2ac8f14c75",  # agent.py _build_parser: other text | "Run directory name under runs/." -> 'Run directory name under runs/.~'
+  "1ba59ff49d",  # agent.py _build_parser: other text | "Maximum number of questions." -> 'Maximum number of questions.~'
+  "5b5956cffb",  # agent.py _build_parser: other text | "Resume an interrupted run." -> 'Resume an interrupted run.~'
+  "4733999fe0",  # agent.py _build_parser: other text | "Confirm running on the exam split." -> 'Confirm running on the exam split.~'
+  "0732c90d2e",  # agent.py main: swap order | AgentError, models.ModelError -> models.ModelError, AgentError
+  "75aca340cb",  # agent.py main: swap order | models.ModelError, OSError -> OSError, models.ModelError
+]
+
+[[accepted]]
+reason = "Another check gives the same result: run_dir.exists() already refuses an existing directory on the preceding line."
+ids = [
+  "ddd3605f5d",  # agent.py _init_recorder: flip | False -> True
+]

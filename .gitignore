@@ -6,5 +6,6 @@ __pycache__/
 .venv/
 .env
 logs/
+runs/
 AGENTS.md
 .agents/
