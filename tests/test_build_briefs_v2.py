@@ -144,6 +144,19 @@ def test_styles_sha256_assignment_cycles_all_eight_and_preserves_input_order(
     assert build_briefs_v2.ROOT == REPO
 
 
+def test_preserves_unsorted_input_order_not_id_order(tmp_path: Path) -> None:
+    specs = [
+        _make_spec_dict("v2-z-003"),
+        _make_spec_dict("v2-a-001"),
+        _make_spec_dict("v2-m-002"),
+    ]
+    root, specs_path = _write_root_and_specs(tmp_path, specs)
+    out_path = tmp_path / "briefs_order.jsonl"
+    assert build_briefs_v2.build_briefs(root, specs_path, out_path) == 3
+    briefs = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+    assert [b["id"] for b in briefs] == ["v2-z-003", "v2-a-001", "v2-m-002"]
+
+
 # ------------------------------------------------------------------ metrics & ask
 
 
@@ -536,6 +549,7 @@ def test_failed_tempfile_creation_and_cleanup_note(
         json.dumps({**_make_spec_dict(), "companies": [["source", "company_id", "name"]]}) + "\n",
         json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "1"}])) + "\n",
         json.dumps(_make_spec_dict(companies=[{"source": "other", "company_id": "1", "name": "CO"}])) + "\n",
+        json.dumps(_make_spec_dict(companies=[{"source": ["sec"], "company_id": "1", "name": "CO"}])) + "\n",  # type: ignore[list-item]
         json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "", "name": "CO"}])) + "\n",
         json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": "   ", "name": "CO"}])) + "\n",
         json.dumps(_make_spec_dict(companies=[{"source": "sec", "company_id": 123, "name": "CO"}])) + "\n",  # type: ignore[list-item]
@@ -591,3 +605,106 @@ def test_missing_specs_directory_non_utf8_and_load_specs_date(
     bad_date.write_text(json.dumps(_make_spec_dict(date="20251231")) + "\n", encoding="utf-8")
     with pytest.raises(build_briefs_v2.BriefError):
         build_briefs_v2.load_specs(bad_date)
+
+
+def test_duplicate_json_keys_huge_int_deep_brackets_and_duplicate_id_silence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "manifest.json").write_bytes(b'{"seed": "strict"}\n')
+    valid_line = json.dumps(_make_spec_dict("v2-ok-001"), ensure_ascii=False)
+
+    # 1. Duplicate top-level key ("metric") and duplicate nested company key ("name")
+    dup_top = (
+        '{"id": "v2-dup-1", "block": "R", "type": "direct", "source": "sec", '
+        '"metric": "cash", "metric": "total_assets", "first_metric": null, '
+        '"condition": null, "date": "2025-12-31", '
+        '"companies": [{"source": "sec", "company_id": "1", "name": "SECRET CO"}]}'
+    )
+    dup_nested = (
+        '{"id": "v2-dup-2", "block": "R", "type": "direct", "source": "sec", '
+        '"metric": "total_assets", "first_metric": null, "condition": null, "date": "2025-12-31", '
+        '"companies": [{"source": "sec", "company_id": "1", "name": "FIRST SECRET", "name": "SECOND SECRET"}]}'
+    )
+    huge_int = '{"id": "v2-huge", "x": ' + ("9" * 5000) + "}"
+    deep_brackets = "[" * 200_000
+
+    for label, line2, forbidden_tokens in [
+        ("dup_top", dup_top, ("metric", "cash", "total_assets", "SECRET CO")),
+        ("dup_nested", dup_nested, ("name", "FIRST SECRET", "SECOND SECRET")),
+        ("huge_int", huge_int, ("99999",)),
+        ("deep_brackets", deep_brackets, ("[[[[[",)),
+    ]:
+        specs_path = tmp_path / f"{label}.jsonl"
+        specs_path.write_text(valid_line + "\n" + line2 + "\n", encoding="utf-8", newline="\n")
+        out_path = tmp_path / f"{label}_out.jsonl"
+        rc = build_briefs_v2.main(["--specs", str(specs_path), "--out", str(out_path)], root=root)
+        assert rc == 1
+        assert not out_path.exists()
+        err = capsys.readouterr().err
+        assert "FAIL" in err
+        assert str(specs_path) in err
+        assert "2" in err
+        for token in forbidden_tokens:
+            assert token not in err
+
+    # 5. Duplicate id must NOT leak the id text to stderr (only file and line number)
+    secret_id = "SECRET-LEAK-ID-XYZ"
+    dup_id_path = tmp_path / "dup_id.jsonl"
+    dup_id_path.write_text(
+        json.dumps(_make_spec_dict(secret_id)) + "\n" + json.dumps(_make_spec_dict(secret_id)) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    out_dup = tmp_path / "dup_id_out.jsonl"
+    rc_dup = build_briefs_v2.main(["--specs", str(dup_id_path), "--out", str(out_dup)], root=root)
+    assert rc_dup == 1
+    assert not out_dup.exists()
+    err_dup = capsys.readouterr().err
+    assert "FAIL" in err_dup
+    assert str(dup_id_path) in err_dup
+    assert "2" in err_dup
+    assert secret_id not in err_dup
+
+
+def test_line_splitting_allows_u2028_u0085_crlf_and_rejects_blank_lines(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "manifest.json").write_bytes(b'{"seed": "lines"}\n')
+
+    # U+2028 and U+0085 inside a valid JSON string must NOT split the line; CRLF is allowed
+    spec1 = _make_spec_dict(
+        "v2-ls-1",
+        companies=[{"source": "sec", "company_id": "1", "name": "ALPHA\u2028BETA\u0085CORP"}],
+    )
+    spec2 = _make_spec_dict("v2-ls-2")
+    specs_path = tmp_path / "crlf_u2028.jsonl"
+    specs_path.write_bytes(
+        (json.dumps(spec1, ensure_ascii=False) + "\r\n" + json.dumps(spec2, ensure_ascii=False) + "\r\n").encode("utf-8")
+    )
+    out_path = tmp_path / "briefs_crlf.jsonl"
+    assert build_briefs_v2.build_briefs(root, specs_path, out_path) == 2
+    briefs = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+    assert briefs[0]["companies"] == ["ALPHA BETA CORP (CIK 1)"]
+
+    # Trailing blank line and interior blank line must be rejected as bad input
+    for label, content in [
+        ("trailing_blank", json.dumps(spec2) + "\n\n"),
+        ("middle_blank", json.dumps(spec2) + "\n\n" + json.dumps(_make_spec_dict("v2-ls-3")) + "\n"),
+        ("only_newline", "\n"),
+        ("only_crlf", "\r\n"),
+    ]:
+        bad_path = tmp_path / f"{label}.jsonl"
+        bad_path.write_bytes(content.encode("utf-8"))
+        with pytest.raises(build_briefs_v2.BriefError):
+            build_briefs_v2.load_specs(bad_path)
+
+    # Valid file without trailing newline, empty check, and exact CRLF stripping
+    no_nl = tmp_path / "no_nl.jsonl"
+    no_nl.write_bytes(json.dumps(spec2, ensure_ascii=False).encode("utf-8"))
+    assert len(build_briefs_v2.load_specs(no_nl)) == 1
+    assert build_briefs_v2._split_jsonl_lines("") == []
+    assert build_briefs_v2._split_jsonl_lines("a\r\nb\r\n") == ["a", "b"]

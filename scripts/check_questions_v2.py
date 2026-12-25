@@ -182,24 +182,42 @@ def normalize_text(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = val
+    return result
+
+
+def _split_jsonl_lines(raw_text: str) -> list[str]:
+    if not raw_text:
+        return []
+    if raw_text.endswith("\n"):
+        raw_text = raw_text[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in raw_text.split("\n")]
+
+
 def _read_jsonl_objects(path: Path, label: str) -> list[tuple[int, dict[str, Any]]]:
     if not path.is_file():
         raise CheckInputError(f"missing {label} file: {path}")
     try:
-        raw_text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as handle:
+            raw_text = handle.read()
     except UnicodeDecodeError as exc:
         raise CheckInputError(f"{label} file is not valid UTF-8") from exc
-    lines = raw_text.splitlines()
+    lines = _split_jsonl_lines(raw_text)
     if not lines:
         raise CheckInputError(f"empty {label} file")
     records: list[tuple[int, dict[str, Any]]] = []
     for line_no, line in enumerate(lines, 1):
         try:
-            obj = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise CheckInputError(f"{label} line {line_no}: invalid JSON") from exc
+            obj = json.loads(line, object_pairs_hook=_no_duplicate_keys)
+        except (json.JSONDecodeError, ValueError, RecursionError) as exc:
+            raise CheckInputError(f"{path}:{line_no}: invalid JSON") from exc
         if not isinstance(obj, dict):
-            raise CheckInputError(f"{label} line {line_no}: expected JSON object")
+            raise CheckInputError(f"{path}:{line_no}: expected JSON object")
         records.append((line_no, obj))
     return records
 
@@ -223,7 +241,7 @@ def load_specs(path: Path) -> dict[str, SpecRecord]:
         if not isinstance(qid, str) or not qid.strip():
             raise CheckInputError(f"specs line {line_no}: invalid id")
         if qid in specs:
-            raise CheckInputError(f"specs line {line_no}: duplicate id {qid}")
+            raise CheckInputError(f"{path}:{line_no}: duplicate id")
         block = obj["block"]
         if block not in ("R", "D"):
             raise CheckInputError(f"specs line {line_no}: invalid block")
@@ -295,7 +313,7 @@ def load_questions(path: Path, spec_ids: set[str]) -> dict[str, str]:
         if not isinstance(qid, str) or not qid.strip():
             raise CheckInputError(f"questions line {line_no}: invalid id")
         if qid in questions:
-            raise CheckInputError(f"questions line {line_no}: duplicate id {qid}")
+            raise CheckInputError(f"{path}:{line_no}: duplicate id")
         if not isinstance(text, str) or not text.strip():
             raise CheckInputError(f"questions line {line_no}: empty or invalid question")
         questions[qid] = text
@@ -313,7 +331,7 @@ def load_readings(path: Path, spec_ids: set[str]) -> dict[str, ReadingRecord]:
         if not isinstance(qid, str) or not qid.strip():
             raise CheckInputError(f"readings line {line_no}: invalid id")
         if qid in readings:
-            raise CheckInputError(f"readings line {line_no}: duplicate id {qid}")
+            raise CheckInputError(f"{path}:{line_no}: duplicate id")
         asks = obj["asks"]
         if not isinstance(asks, str) or asks not in READER_ASKS:
             raise CheckInputError(f"readings line {line_no}: invalid asks value")

@@ -674,3 +674,12 @@ ids = [
   "9c3d59aa32",  # check_questions_v2.py _build_parser: other text | reading --readings help
   "a0b1635eba",  # check_questions_v2.py _build_parser: other text | reading --out help
 ]
+
+[[accepted]]
+reason = "Order inside except (json.JSONDecodeError, ValueError, RecursionError) has no effect on behavior in Python."
+ids = [
+  "3580075784",  # build_briefs_v2.py _parse_spec_line: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "2045a2f710",  # build_briefs_v2.py _parse_spec_line: swap order | ValueError, RecursionError -> RecursionError, ValueError
+  "ecee5d8e03",  # check_questions_v2.py _read_jsonl_objects: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "0e8fb9ea54",  # check_questions_v2.py _read_jsonl_objects: swap order | ValueError, RecursionError -> RecursionError, ValueError
+]

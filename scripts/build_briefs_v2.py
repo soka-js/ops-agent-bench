@@ -132,34 +132,51 @@ def format_when(date_iso: str) -> str:
     return f"{parsed.day} {MONTH_NAMES[parsed.month - 1]} {parsed.year}"
 
 
-def _parse_company(raw: Any, line_no: int) -> SpecCompany:
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = val
+    return result
+
+
+def _split_jsonl_lines(raw_text: str) -> list[str]:
+    if not raw_text:
+        return []
+    if raw_text.endswith("\n"):
+        raw_text = raw_text[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in raw_text.split("\n")]
+
+
+def _parse_company(raw: Any, path: Path, line_no: int) -> SpecCompany:
     if not isinstance(raw, dict) or set(raw) != COMPANY_KEYS:
-        raise BriefError(f"specs line {line_no}: invalid company object")
+        raise BriefError(f"{path}:{line_no}: invalid company object")
     source = raw["source"]
     company_id = raw["company_id"]
     name = raw["name"]
-    if source not in ID_LABELS:
-        raise BriefError(f"specs line {line_no}: unknown company source")
+    if not isinstance(source, str) or source not in ID_LABELS:
+        raise BriefError(f"{path}:{line_no}: unknown company source")
     if not isinstance(company_id, str) or not company_id.strip():
-        raise BriefError(f"specs line {line_no}: invalid company_id")
+        raise BriefError(f"{path}:{line_no}: invalid company_id")
     if not isinstance(name, str) or not name.strip():
-        raise BriefError(f"specs line {line_no}: empty company name")
+        raise BriefError(f"{path}:{line_no}: empty company name")
     return SpecCompany(source=source, company_id=company_id, name=name)
 
 
-def _parse_spec_line(line: str, line_no: int) -> SpecItem:
+def _parse_spec_line(line: str, path: Path, line_no: int) -> SpecItem:
     try:
-        obj = json.loads(line)
-    except json.JSONDecodeError as exc:
-        raise BriefError(f"specs line {line_no}: invalid JSON") from exc
+        obj = json.loads(line, object_pairs_hook=_no_duplicate_keys)
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise BriefError(f"{path}:{line_no}: invalid JSON") from exc
     if not isinstance(obj, dict) or set(obj) != SPEC_KEYS:
-        raise BriefError(f"specs line {line_no}: unexpected keys")
+        raise BriefError(f"{path}:{line_no}: unexpected keys")
     qid = obj["id"]
     if not isinstance(qid, str) or not qid.strip():
-        raise BriefError(f"specs line {line_no}: invalid id")
+        raise BriefError(f"{path}:{line_no}: invalid id")
     block = obj["block"]
     if block not in ("R", "D"):
-        raise BriefError(f"specs line {line_no}: invalid block")
+        raise BriefError(f"{path}:{line_no}: invalid block")
     qtype = obj["type"]
     source = obj["source"]
     metric = obj["metric"]
@@ -168,15 +185,15 @@ def _parse_spec_line(line: str, line_no: int) -> SpecItem:
     date = obj["date"]
     companies_raw = obj["companies"]
     if not isinstance(qtype, str) or not isinstance(source, str) or not isinstance(metric, str):
-        raise BriefError(f"specs line {line_no}: invalid string field")
+        raise BriefError(f"{path}:{line_no}: invalid string field")
     if first_metric is not None and not isinstance(first_metric, str):
-        raise BriefError(f"specs line {line_no}: invalid first_metric")
+        raise BriefError(f"{path}:{line_no}: invalid first_metric")
     if condition is not None and not isinstance(condition, str):
-        raise BriefError(f"specs line {line_no}: invalid condition")
+        raise BriefError(f"{path}:{line_no}: invalid condition")
     format_when(date)
     if not isinstance(companies_raw, list) or not companies_raw:
-        raise BriefError(f"specs line {line_no}: companies must be a non-empty list")
-    companies = tuple(_parse_company(c, line_no) for c in companies_raw)
+        raise BriefError(f"{path}:{line_no}: companies must be a non-empty list")
+    companies = tuple(_parse_company(c, path, line_no) for c in companies_raw)
     return SpecItem(
         id=qid,
         block=block,
@@ -195,18 +212,19 @@ def load_specs(path: Path) -> list[SpecItem]:
     if not path.is_file():
         raise BriefError(f"missing specs file: {path}")
     try:
-        raw_text = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as handle:
+            raw_text = handle.read()
     except UnicodeDecodeError as exc:
         raise BriefError(f"specs file is not valid UTF-8: {path}") from exc
-    lines = raw_text.splitlines()
+    lines = _split_jsonl_lines(raw_text)
     if not lines:
         raise BriefError(f"empty specs file: {path}")
     items: list[SpecItem] = []
     seen_ids: set[str] = set()
     for line_no, line in enumerate(lines, 1):
-        item = _parse_spec_line(line, line_no)
+        item = _parse_spec_line(line, path, line_no)
         if item.id in seen_ids:
-            raise BriefError(f"duplicate spec id: {item.id}")
+            raise BriefError(f"{path}:{line_no}: duplicate id")
         seen_ids.add(item.id)
         items.append(item)
     return items

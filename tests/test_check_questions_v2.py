@@ -1224,3 +1224,334 @@ def test_bad_specs_existing_out_dataclasses_cli_and_failed_write_cleanup(
     monkeypatch.setattr(Path, "unlink", real_unlink)
     for leftover in out_note.parent.iterdir():
         leftover.unlink()
+
+
+def test_duplicate_json_keys_in_specs_questions_readings_and_nested_companies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    valid_spec = json.dumps(_make_spec("q-001"), ensure_ascii=False)
+    valid_q = json.dumps(
+        {"id": "q-001", "question": "What were 2025 total assets for ALPHA CORP (12345)?"},
+        ensure_ascii=False,
+    )
+    valid_r = json.dumps(_make_reading("q-001"), ensure_ascii=False)
+
+    # 1a. Duplicate key in reading ("doubt": "two readings", ..., "doubt": null)
+    specs_p = tmp_path / "f0.jsonl"
+    specs_p.write_text(valid_spec + "\n", encoding="utf-8", newline="\n")
+    r_dup = tmp_path / "f1.jsonl"
+    r_dup.write_text(
+        '{"id": "q-001", "asks": "value", "metric": "total_assets", "first_metric": null, '
+        '"condition": null, "date": "2025-12-31", "companies": ["ALPHA CORP"], '
+        '"doubt": "two readings", "doubt": null}\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    out1 = tmp_path / "out1.jsonl"
+    rc1 = check_questions_v2.main(
+        ["reading", "--specs", str(specs_p), "--readings", str(r_dup), "--out", str(out1)]
+    )
+    assert rc1 == 2
+    assert not out1.exists()
+    err1 = capsys.readouterr().err
+    assert "FAIL" in err1 and str(r_dup) in err1 and "1" in err1
+    for secret in ("doubt", "two readings", "ALPHA CORP"):
+        assert secret not in err1
+
+    # 1b. Duplicate "question" key in questions
+    q_dup = tmp_path / "f2.jsonl"
+    q_dup.write_text(
+        '{"id": "q-001", "question": "FIRST SECRET QUESTION", '
+        '"question": "What were 2025 total assets for ALPHA CORP (12345)?"}\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    out2 = tmp_path / "out2.jsonl"
+    rc2 = check_questions_v2.main(
+        ["text", "--specs", str(specs_p), "--questions", str(q_dup), "--out", str(out2)]
+    )
+    assert rc2 == 2
+    assert not out2.exists()
+    err2 = capsys.readouterr().err
+    assert "FAIL" in err2 and str(q_dup) in err2 and "1" in err2
+    for secret in ("question", "FIRST SECRET QUESTION", "ALPHA CORP"):
+        assert secret not in err2
+
+    # 1c. Duplicate "metric" key in specs, and duplicate "name" inside companies
+    q_ok = tmp_path / "f_qok.jsonl"
+    q_ok.write_text(valid_q + "\n", encoding="utf-8", newline="\n")
+    for label, raw_spec, secrets in [
+        (
+            "f3",
+            '{"id": "q-001", "block": "R", "type": "direct", "source": "sec", '
+            '"metric": "cash", "metric": "total_assets", "first_metric": null, '
+            '"condition": null, "date": "2025-12-31", '
+            '"companies": [{"source": "sec", "company_id": "12345", "name": "ALPHA CORP"}]}\n',
+            ("metric", "cash", "total_assets"),
+        ),
+        (
+            "f4",
+            '{"id": "q-001", "block": "R", "type": "direct", "source": "sec", '
+            '"metric": "total_assets", "first_metric": null, "condition": null, "date": "2025-12-31", '
+            '"companies": [{"source": "sec", "company_id": "12345", "name": "HIDDEN ONE", "name": "ALPHA CORP"}]}\n',
+            ("name", "HIDDEN ONE", "ALPHA CORP"),
+        ),
+    ]:
+        sp = tmp_path / f"{label}.jsonl"
+        sp.write_text(raw_spec, encoding="utf-8", newline="\n")
+        out_i = tmp_path / f"{label}_out.jsonl"
+        rc_i = check_questions_v2.main(
+            ["text", "--specs", str(sp), "--questions", str(q_ok), "--out", str(out_i)]
+        )
+        assert rc_i == 2
+        assert not out_i.exists()
+        err_i = capsys.readouterr().err
+        assert "FAIL" in err_i and str(sp) in err_i and "1" in err_i
+        for secret in secrets:
+            assert secret not in err_i
+
+    # 2. Huge integer (5,000 digits -> ValueError) and 200,000 open brackets (-> RecursionError)
+    r_ok = tmp_path / "readings_ok.jsonl"
+    r_ok.write_text(valid_r + "\n", encoding="utf-8", newline="\n")
+    for label, bad_line in [
+        ("huge_int", '{"id": "q-002", "val": ' + ("9" * 5000) + "}"),
+        ("deep_brackets", "[" * 200_000),
+    ]:
+        q_bad = tmp_path / f"q_{label}.jsonl"
+        q_bad.write_text(valid_q + "\n" + bad_line + "\n", encoding="utf-8", newline="\n")
+        out_b = tmp_path / f"out_{label}.jsonl"
+        rc_b = check_questions_v2.main(
+            ["text", "--specs", str(specs_p), "--questions", str(q_bad), "--out", str(out_b)]
+        )
+        assert rc_b == 2
+        assert not out_b.exists()
+        err_b = capsys.readouterr().err
+        assert "FAIL" in err_b and str(q_bad) in err_b and "2" in err_b
+
+    # 5. Duplicate id must NOT leak the id text to stderr (specs, questions, readings)
+    secret_id = "SECRET-DUP-ID-TEXT"
+    sp_dup_id = _write_jsonl(tmp_path / "sp_dup_id.jsonl", [_make_spec(secret_id), _make_spec(secret_id)])
+    rc_sd = check_questions_v2.main(
+        ["text", "--specs", str(sp_dup_id), "--questions", str(q_ok), "--out", str(tmp_path / "o_sd.jsonl")]
+    )
+    assert rc_sd == 2
+    err_sd = capsys.readouterr().err
+    assert "FAIL" in err_sd and str(sp_dup_id) in err_sd and "2" in err_sd and secret_id not in err_sd
+
+    sp_sec = _write_jsonl(tmp_path / "sp_sec.jsonl", [_make_spec(secret_id)])
+    q_dup_id = _write_jsonl(
+        tmp_path / "q_dup_id.jsonl",
+        [
+            {"id": secret_id, "question": "What were 2025 total assets for ALPHA CORP (12345)?"},
+            {"id": secret_id, "question": "Another 2025 total assets for ALPHA CORP (12345)?"},
+        ],
+    )
+    rc_qd = check_questions_v2.main(
+        ["text", "--specs", str(sp_sec), "--questions", str(q_dup_id), "--out", str(tmp_path / "o_qd.jsonl")]
+    )
+    assert rc_qd == 2
+    err_qd = capsys.readouterr().err
+    assert "FAIL" in err_qd and str(q_dup_id) in err_qd and "2" in err_qd and secret_id not in err_qd
+
+    r_dup_id = _write_jsonl(tmp_path / "r_dup_id.jsonl", [_make_reading(secret_id), _make_reading(secret_id)])
+    rc_rd = check_questions_v2.main(
+        ["reading", "--specs", str(sp_sec), "--readings", str(r_dup_id), "--out", str(tmp_path / "o_rd.jsonl")]
+    )
+    assert rc_rd == 2
+    err_rd = capsys.readouterr().err
+    assert "FAIL" in err_rd and str(r_dup_id) in err_rd and "2" in err_rd and secret_id not in err_rd
+
+
+def test_line_splitting_allows_u2028_u0085_crlf_and_rejects_blank_lines(
+    tmp_path: Path,
+) -> None:
+    specs = [_make_spec("q-u1", block="D"), _make_spec("q-u2", block="D")]
+    specs_p = tmp_path / "specs_crlf.jsonl"
+    specs_p.write_bytes(
+        (json.dumps(specs[0]) + "\r\n" + json.dumps(specs[1]) + "\r\n").encode("utf-8")
+    )
+    # Valid questions containing U+2028 and U+0085 inside the JSON string
+    q_p = tmp_path / "questions_u.jsonl"
+    q1 = {"id": "q-u1", "question": "What were 2025\u2028total assets for ALPHA CORP?"}
+    q2 = {"id": "q-u2", "question": "Please report 2025\u0085total assets for ALPHA CORP."}
+    q_p.write_bytes(
+        (json.dumps(q1, ensure_ascii=False) + "\r\n" + json.dumps(q2, ensure_ascii=False) + "\r\n").encode("utf-8")
+    )
+    out_p = tmp_path / "out_u.jsonl"
+    rc = check_questions_v2.main(
+        ["text", "--specs", str(specs_p), "--questions", str(q_p), "--out", str(out_p)]
+    )
+    assert rc == 0
+    assert out_p.read_bytes() == b""
+
+    # Blank lines (trailing, middle, or newline-only) must be rejected with exit code 2
+    for label, content in [
+        ("trailing_blank", json.dumps(q1, ensure_ascii=False) + "\n" + json.dumps(q2, ensure_ascii=False) + "\n\n"),
+        ("middle_blank", json.dumps(q1, ensure_ascii=False) + "\n\n" + json.dumps(q2, ensure_ascii=False) + "\n"),
+        ("only_nl", "\n"),
+        ("only_crlf", "\r\n"),
+    ]:
+        bad_q = tmp_path / f"bad_{label}.jsonl"
+        bad_q.write_bytes(content.encode("utf-8"))
+        out_b = tmp_path / f"out_{label}.jsonl"
+        rc_b = check_questions_v2.main(
+            ["text", "--specs", str(specs_p), "--questions", str(bad_q), "--out", str(out_b)]
+        )
+        assert rc_b == 2
+        assert not out_b.exists()
+
+    # Valid file without trailing newline, empty check, and exact CRLF stripping
+    no_nl_s = tmp_path / "no_nl_s.jsonl"
+    no_nl_s.write_bytes(json.dumps(specs[0], ensure_ascii=False).encode("utf-8"))
+    assert list(check_questions_v2.load_specs(no_nl_s)) == ["q-u1"]
+    assert check_questions_v2._split_jsonl_lines("") == []
+    assert check_questions_v2._split_jsonl_lines("a\r\nb\r\n") == ["a", "b"]
+
+
+def test_start_and_month_use_mask_not_raw_text(tmp_path: Path) -> None:
+    # 7a. start must be computed on masked skeleton, not unmasked text
+    sub_hit = tmp_path / "start_hit"
+    sub_hit.mkdir()
+    specs_hit = [
+        _make_spec("s-1", block="D", companies=[{"source": "sec", "company_id": "1", "name": "ALPHA CORP"}]),
+        _make_spec("s-2", block="D", companies=[{"source": "sec", "company_id": "2", "name": "BETA HOLDINGS INC"}]),
+        _make_spec("s-3", block="D", companies=[{"source": "sec", "company_id": "3", "name": "GAMMA S.A."}]),
+    ]
+    qs_hit = [
+        {"id": "s-1", "question": "ALPHA CORP total assets for 2025 summary alpha."},
+        {"id": "s-2", "question": "BETA HOLDINGS INC total assets for 2025 summary beta."},
+        {"id": "s-3", "question": "GAMMA S.A. total assets for 2025 summary gamma."},
+    ]
+    rc_hit, probs_hit, _ = _run_text(sub_hit, specs_hit, qs_hit)
+    assert rc_hit == 1
+    assert probs_hit == [
+        {"id": "s-1", "codes": ["start"]},
+        {"id": "s-2", "codes": ["start"]},
+        {"id": "s-3", "codes": ["start"]},
+    ]
+
+    # Shared 5-word prefix only inside distinct company names must NOT trigger start
+    sub_ok = tmp_path / "start_ok"
+    sub_ok.mkdir()
+    specs_ok = [
+        _make_spec("s-1", block="D", companies=[{"source": "sec", "company_id": "1", "name": "GLOBAL ASSET MANAGEMENT CORP ALPHA"}]),
+        _make_spec("s-2", block="D", companies=[{"source": "sec", "company_id": "2", "name": "GLOBAL ASSET MANAGEMENT CORP BETA"}]),
+        _make_spec("s-3", block="D", companies=[{"source": "sec", "company_id": "3", "name": "GLOBAL ASSET MANAGEMENT CORP GAMMA"}]),
+    ]
+    qs_ok = [
+        {"id": "s-1", "question": "GLOBAL ASSET MANAGEMENT CORP ALPHA reports total assets for 2025."},
+        {"id": "s-2", "question": "GLOBAL ASSET MANAGEMENT CORP BETA shows total cash in 2025."},
+        {"id": "s-3", "question": "GLOBAL ASSET MANAGEMENT CORP GAMMA lists equity balances for 2025."},
+    ]
+    rc_ok, probs_ok, _ = _run_text(sub_ok, specs_ok, qs_ok)
+    assert rc_ok == 0 and probs_ok == []
+
+    # 7b. month must be checked on MASK, not raw text (company named JUNE ENERGY CORP)
+    sub_m = tmp_path / "month_mask"
+    sub_m.mkdir()
+    spec_june = _make_spec(
+        "m-june",
+        block="D",
+        date="2025-06-30",
+        companies=[{"source": "sec", "company_id": "10", "name": "JUNE ENERGY CORP"}],
+    )
+    rc_m, probs_m, _ = _run_text(
+        sub_m,
+        [spec_june],
+        [{"id": "m-june", "question": "What were the 2025 total assets of JUNE ENERGY CORP?"}],
+    )
+    assert rc_m == 1
+    assert probs_m == [{"id": "m-june", "codes": ["month"]}]
+
+
+def test_company_id_and_year_delimited_by_digits_not_word_boundary(tmp_path: Path) -> None:
+    # 8a. FY2025 counts as year 2025 (digit boundary, not \b)
+    sub_y = tmp_path / "fy2025"
+    sub_y.mkdir()
+    rc_y, probs_y, _ = _run_text(
+        sub_y,
+        [_make_spec("y-1", block="D", date="2025-12-31")],
+        [{"id": "y-1", "question": "What were FY2025 total assets of ALPHA CORP?"}],
+    )
+    assert rc_y == 0 and probs_y == []
+
+    # 8b. CIK12345 counts as company_id 12345 in Block R
+    sub_r = tmp_path / "cik12345"
+    sub_r.mkdir()
+    rc_r, probs_r, _ = _run_text(
+        sub_r,
+        [_make_spec("r-1", block="R")],
+        [{"id": "r-1", "question": "What were 2025 total assets of ALPHA CORP (CIK12345)?"}],
+    )
+    assert rc_r == 0 and probs_r == []
+
+    # 8c. X12345 counts as company_id 12345 in Block D (must fail with company_id)
+    sub_d = tmp_path / "x12345"
+    sub_d.mkdir()
+    rc_d, probs_d, _ = _run_text(
+        sub_d,
+        [_make_spec("d-1", block="D")],
+        [{"id": "d-1", "question": "What were 2025 total assets of ALPHA CORP under ref X12345?"}],
+    )
+    assert rc_d == 1
+    assert probs_d == [{"id": "d-1", "codes": ["company_id"]}]
+
+
+def test_casefold_matches_sharp_s_against_ss_in_text_and_reading(tmp_path: Path) -> None:
+    spec_ss = _make_spec(
+        "cf-1",
+        block="D",
+        companies=[{"source": "sec", "company_id": "555", "name": "STRAßE HOLDINGS S.A."}],
+    )
+
+    sub_t = tmp_path / "text_cf"
+    sub_t.mkdir()
+    rc_t, probs_t, _ = _run_text(
+        sub_t,
+        [spec_ss],
+        [{"id": "cf-1", "question": "What were 2025 total assets for STRASSE HOLDINGS S.A.?"}],
+    )
+    assert rc_t == 0 and probs_t == []
+
+    sub_r = tmp_path / "reading_cf"
+    sub_r.mkdir()
+    rc_r, probs_r, _ = _run_reading(
+        sub_r,
+        [spec_ss],
+        [_make_reading("cf-1", companies=["STRASSE HOLDINGS S.A."])],
+    )
+    assert rc_r == 0 and probs_r == []
+
+
+def test_phrase_and_iso_date_checked_on_text_not_mask(tmp_path: Path) -> None:
+    # 10a. Forbidden phrase inside company name must still trigger 'phrase'
+    sub_p = tmp_path / "phrase_in_name"
+    sub_p.mkdir()
+    spec_p = _make_spec(
+        "p-1",
+        block="D",
+        companies=[{"source": "sec", "company_id": "777", "name": "DEFINED AS CAPITAL INC."}],
+    )
+    rc_p, probs_p, _ = _run_text(
+        sub_p,
+        [spec_p],
+        [{"id": "p-1", "question": "What were 2025 total assets for DEFINED AS CAPITAL INC.?"}],
+    )
+    assert rc_p == 1
+    assert probs_p == [{"id": "p-1", "codes": ["phrase"]}]
+
+    # 10b. ISO date inside company name must still trigger 'iso_date'
+    sub_d = tmp_path / "isodate_in_name"
+    sub_d.mkdir()
+    spec_d = _make_spec(
+        "d-1",
+        block="D",
+        companies=[{"source": "sec", "company_id": "888", "name": "FUND 2025-12-31 HOLDINGS"}],
+    )
+    rc_d, probs_d, _ = _run_text(
+        sub_d,
+        [spec_d],
+        [{"id": "d-1", "question": "What were 2025 total assets for FUND 2025-12-31 HOLDINGS?"}],
+    )
+    assert rc_d == 1
+    assert probs_d == [{"id": "d-1", "codes": ["iso_date"]}]
