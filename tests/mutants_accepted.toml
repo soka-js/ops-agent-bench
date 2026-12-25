@@ -554,10 +554,11 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Equivalent in Python or CLI help/error text: encoding name normalization ('utf-8~' maps to utf_8), error line numbers, argparse help text, and except tuple order."
+reason = "Equivalent in Python or CLI help/error text: encoding name normalization ('utf-8~' maps to utf_8), temporary file/directory prefixes, error line numbers, argparse help text, and except tuple order."
 ids = [
   "418ad90ab4",  # restated.py load_eligible_cvm_companies: other text | "utf-8" -> 'utf-8~'
-  "9f1ae1f810",  # restated.py run_restated: other text | "utf-8" -> 'utf-8~'
+  "d0b758616b",  # restated.py _write_text_atomic: other text | ".restated_tmp_" -> '.restated_tmp_~'
+  "d48547bf2c",  # restated.py _write_text_atomic: other text | "utf-8" -> 'utf-8~'
   "c9fd4a4caf",  # restated.py main: other text | "Output directory for restated.csv" -> 'Output directory for restated.csv~'
   "5a0a0bd5fe",  # restated.py main: swap order | RestatedError, CalcError -> CalcError, RestatedError
   "0c4d23b007",  # restated.py main: swap order | CalcError, DataError -> DataError, CalcError
@@ -567,6 +568,7 @@ ids = [
   "3e0c514f63",  # build_specs_v2.py load_restated_data: minus one | 2 -> 1
   "8569abe357",  # build_specs_v2.py load_restated_data: plus one | 2 -> 3
   "13059f6b72",  # build_specs_v2.py _write_jsonl: other text | "utf-8" -> 'utf-8~'
+  "d7d712b46e",  # build_specs_v2.py build_specs: other text | ".specs_v2_tmp_" -> '.specs_v2_tmp_~'
   "ab7778d4c5",  # build_specs_v2.py main: other text | "Build deterministic v2 benchmark specs and answers." -> 'Build deterministic v2 benchmark specs and answers.~'
   "842f958353",  # build_specs_v2.py main: other text | "Directory with companies.csv and facts.csv" -> 'Directory with companies.csv and facts.csv~'
   "4e33f481c9",  # build_specs_v2.py main: other text | "Path to restated.csv" -> 'Path to restated.csv~'
@@ -598,10 +600,4 @@ ids = [
   "6b4b7d3b52",  # build_specs_v2.py generate_block_d: swap order | "sec", "cvm" -> "cvm", "sec"
   "1361580b01",  # build_specs_v2.py build_specs: swap order | "exam", "dev" -> "dev", "exam"
   "1e708a5ae2",  # build_specs_v2.py build_specs: swap order | *block_r[split], *block_d[split] -> *block_d[split], *block_r[split]
-]
-
-[[accepted]]
-reason = "Another check gives the same result: out_dir.exists() already refuses an existing output directory at the start of build_specs."
-ids = [
-  "01a63ca0cf",  # build_specs_v2.py build_specs: flip | False -> True
 ]

@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -601,17 +603,26 @@ def build_specs(
     block_r = generate_block_r(companies, facts, seed)
     block_d = generate_block_d(companies, facts, restated_data, seed)
 
-    out_dir.mkdir(parents=True, exist_ok=False)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix=".specs_v2_tmp_", dir=out_dir.parent))
     counts: dict[str, int] = {}
-    for split in ("exam", "dev"):
-        split_dir = out_dir / split
-        split_dir.mkdir()
-        assigned = assign_v2_ids([*block_r[split], *block_d[split]], seed, split)
-        specs = [_format_spec_record(qid, item) for qid, item in assigned]
-        answers = [_format_answer_record(qid, item) for qid, item in assigned]
-        _write_jsonl(split_dir / "specs.jsonl", specs)
-        _write_jsonl(split_dir / "answers.jsonl", answers)
-        counts[split] = len(assigned)
+    try:
+        for split in ("exam", "dev"):
+            split_dir = tmp_dir / split
+            split_dir.mkdir()
+            assigned = assign_v2_ids([*block_r[split], *block_d[split]], seed, split)
+            specs = [_format_spec_record(qid, item) for qid, item in assigned]
+            answers = [_format_answer_record(qid, item) for qid, item in assigned]
+            _write_jsonl(split_dir / "specs.jsonl", specs)
+            _write_jsonl(split_dir / "answers.jsonl", answers)
+            counts[split] = len(assigned)
+        tmp_dir.rename(out_dir)
+    except BaseException as exc:
+        try:
+            shutil.rmtree(tmp_dir)
+        except OSError as cleanup_exc:
+            exc.add_note(f"cleanup failed for {tmp_dir}: {cleanup_exc}")
+        raise
 
     return counts["exam"], counts["dev"]
 

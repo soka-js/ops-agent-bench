@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
+import shutil
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -394,18 +396,26 @@ def test_restated_threshold_strict_zero_and_sign() -> None:
     seed = "seed-restated"
     c_missing = _make_company("cvm", "C0", "NO DATA")
     c_zero24 = _make_company("cvm", "C1", "ZERO 24")
-    c_boundary = _make_company("cvm", "C2", "EXACT BOUNDARY")
+    c_boundary_up = _make_company("cvm", "C2", "EXACT BOUNDARY UP")
+    c_boundary_down = _make_company("cvm", "C2B", "EXACT BOUNDARY DOWN")
     c_small = _make_company("cvm", "C3", "TOO SMALL")
+    c_tight_up = _make_company("cvm", "C3B", "TIGHT UP OVER 2024")
     c_neg_diff = _make_company("cvm", "C4", "NEG DIFF")
     c_pos_diff = _make_company("cvm", "C5", "POS DIFF")
     c_rev = _make_company("cvm", "C6", "REV CO")
 
     restated_data = {
         ("C1", "total_assets"): (Decimal("0"), Decimal("500")),
-        # |1001 - 1000| = 1 == 0.001 * 1000 -> must NOT pass (strict >)
+        # |1001 - 1000| = 1 == 0.001 * |1000| -> must NOT pass (strict >)
         ("C2", "total_assets"): (Decimal("1000"), Decimal("1001")),
+        # |999 - 1000| = 1 == 0.001 * |1000| (FAILS on filed_2024),
+        # whereas 0.001 * |999| = 0.999 (would wrongly PASS if using filed_2025!)
+        ("C2B", "total_assets"): (Decimal("1000"), Decimal("999")),
         ("C3", "total_assets"): (Decimal("-1000"), Decimal("-1000.5")),
-        # |-1002 - (-1000)| = 2 > 0.001 * 1000 -> passes, diff = -2.5
+        # |1001.0005 - 1000| = 1.0005 > 0.001 * |1000| = 1.000 (PASSES on filed_2024),
+        # whereas 0.001 * |1001.0005| = 1.0010005 (would wrongly FAIL if using filed_2025!)
+        ("C3B", "total_assets"): (Decimal("1000"), Decimal("1001.0005")),
+        # |-1002.50 - (-1000)| = 2.5 > 0.001 * 1000 -> passes, diff = -2.5
         ("C4", "total_assets"): (Decimal("-1000"), Decimal("-1002.50")),
         # Next metric i=1 is current_assets
         ("C5", "current_assets"): (Decimal("10000"), Decimal("10250.00")),
@@ -413,7 +423,23 @@ def test_restated_threshold_strict_zero_and_sign() -> None:
         ("C6", "revenue"): (Decimal("5000"), Decimal("5200")),
     }
     used: set[tuple[str, str]] = set()
-    ordered = [c_missing, c_zero24, c_boundary, c_small, c_neg_diff, c_pos_diff, c_rev]
+    ordered = [
+        c_missing,
+        c_zero24,
+        c_boundary_up,
+        c_boundary_down,
+        c_small,
+        c_tight_up,
+        c_neg_diff,
+        c_pos_diff,
+        c_rev,
+    ]
+
+    item_tight = build_specs_v2.pick_restated(ordered, restated_data, used, seed, "exam", 0)
+    assert item_tight.metric == "total_assets"
+    assert item_tight.value == "1.0005"
+    assert [c.company_id for c in item_tight.companies] == ["C3B"]
+    assert ("cvm", "C3B") in used
 
     item0 = build_specs_v2.pick_restated(ordered, restated_data, used, seed, "exam", 0)
     assert item0.metric == "total_assets"
@@ -704,7 +730,7 @@ def test_full_build_schema_ids_no_repeats_determinism_and_silent_stdout(
     root, calc_dir, restated_path = _write_synthetic_inputs(
         tmp_path / "repo", tmp_path / "calc", tmp_path / "restated.csv"
     )
-    out1 = tmp_path / "nested" / "out1"
+    out1 = tmp_path / "a" / "b" / "out1"
     out2 = tmp_path / "out2"
 
     rc1 = build_specs_v2.main(
@@ -713,10 +739,9 @@ def test_full_build_schema_ids_no_repeats_determinism_and_silent_stdout(
     )
     assert rc1 == 0
     captured = capsys.readouterr()
-    assert "300 exam and 60 dev" in captured.out
-    # Screen output must NEVER show any content (company IDs, names, metrics, answers)
-    for forbidden in ("SEC CORP", "AÇÚCAR", "v2-exam-", "v2-dev-", "total_assets", "200000"):
-        assert forbidden not in captured.out
+    # Clean run must print ONLY the exact summary line on stdout and empty stderr
+    assert captured.out == "OK  wrote 300 exam and 60 dev specs\n"
+    assert captured.err == ""
 
     rc2 = build_specs_v2.main(
         ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out2)],
@@ -1079,3 +1104,287 @@ def test_load_restated_data_validation_and_cli_entry(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0
     assert "--restated" in proc.stdout
+
+
+def test_missing_candidates_error_never_leaks_company_ids_or_names() -> None:
+    seed = "seed-no-leak"
+    sec_cand = _make_company("sec", "SEC_CAND_777", "SECRET SEC ALPHA", mcr=1)
+    cvm_cand = _make_company("cvm", "CVM_CAND_888", "SECRET CVM BETA", mcr=0)
+    used_entries = {("sec", "USED_SEC_999"), ("cvm", "USED_CVM_666")}
+    forbidden_tokens = (
+        "SEC_CAND_777",
+        "SECRET SEC ALPHA",
+        "CVM_CAND_888",
+        "SECRET CVM BETA",
+        "USED_SEC_999",
+        "USED_CVM_666",
+    )
+
+    calls = [
+        lambda: build_specs_v2.pick_trap(
+            [sec_cand], [], {}, set(used_entries), seed, "exam", "sec", 0
+        ),
+        lambda: build_specs_v2.pick_restated(
+            [cvm_cand], {}, set(used_entries), seed, "exam", 0
+        ),
+        lambda: build_specs_v2.pick_two_step(
+            [sec_cand], {}, set(used_entries), seed, "exam", "sec", 0
+        ),
+        lambda: build_specs_v2.pick_count(
+            [sec_cand], {}, set(used_entries), seed, "exam", "sec", 0
+        ),
+        lambda: build_specs_v2.pick_cross(
+            [sec_cand], [cvm_cand], {}, set(used_entries), seed, "exam", 0
+        ),
+    ]
+    for call in calls:
+        with pytest.raises(build_specs_v2.SpecsError) as exc_info:
+            call()
+        msg = str(exc_info.value)
+        for token in forbidden_tokens:
+            assert token not in msg
+
+
+def test_block_d_enforces_filter_eligible_excluded_and_min_assets(tmp_path: Path) -> None:
+    """Block D must reject excluded companies and companies with total_assets < 1,000,000."""
+    root, calc_dir, restated_path = _write_synthetic_inputs(
+        tmp_path / "repo", tmp_path / "calc", tmp_path / "restated.csv"
+    )
+    seed = build_benchmark.load_seed(root / "data" / "manifest.json")
+    base_companies, base_facts = build_benchmark.load_calc_data(calc_dir)
+    base_restated = build_specs_v2.load_restated_data(restated_path)
+
+    # Case 1: Only 11 eligible SEC mcr=1 companies + 1 excluded SEC company with mcr=1 and huge values.
+    # If filter_eligible is bypassed (only c.source == src), the excluded company supplies the 12th trap
+    # and generate_block_d succeeds instead of raising SpecsError.
+    sec_mcr1_ids = [
+        c.company_id
+        for c in base_companies
+        if c.source == "sec"
+        and c.closing_date == "2025-12-31"
+        and c.missing_current_ratio == 1
+    ]
+    keep_11_sec_mcr1 = set(sec_mcr1_ids[:11])
+    comps_excl_sec = [
+        c
+        for c in base_companies
+        if not (
+            c.source == "sec"
+            and c.missing_current_ratio == 1
+            and c.company_id not in keep_11_sec_mcr1
+        )
+        and c.company_id != "1439725"
+    ]
+    comps_excl_sec.append(_make_company("sec", "1439725", "EXCLUDED SEC", mcr=1))
+    facts_excl_sec = dict(base_facts)
+    facts_excl_sec[("sec", "1439725", "total_assets")] = ("900000000000", Decimal("900000000000"))
+    facts_excl_sec[("sec", "1439725", "net_income")] = ("90000000000", Decimal("90000000000"))
+    facts_excl_sec[("sec", "1439725", "operating_cash_flow")] = ("90000000000", Decimal("90000000000"))
+
+    with pytest.raises(build_specs_v2.SpecsError):
+        build_specs_v2.generate_block_d(comps_excl_sec, facts_excl_sec, base_restated, seed)
+
+    # Case 2: Only 23 eligible CVM restated companies + 1 CVM company with total_assets = 999,999
+    # that has a qualifying restatement for all 6 metrics.
+    # If filter_eligible is bypassed, the <1,000,000 company supplies the 24th restated question.
+    # Keep only 23 non-trap CVM companies in restated_data so trap doesn't consume them.
+    non_trap_cvm_ids = [
+        c.company_id
+        for c in base_companies
+        if c.source == "cvm"
+        and c.closing_date == "2025-12-31"
+        and c.missing_current_ratio == 0
+    ]
+    # Reserve the last 23 non-trap CVM companies (high index, unlikely to be picked in trap_peer?
+    # Better: pass only 23 eligible restated companies AFTER finding which CVM companies trap uses).
+    block_d_full = build_specs_v2.generate_block_d(base_companies, base_facts, base_restated, seed)
+    used_by_cvm_trap = {
+        c.company_id
+        for sp in ("exam", "dev")
+        for it in block_d_full[sp]
+        if it.qtype == "trap" and it.source == "cvm"
+        for c in it.companies
+    }
+    eligible_for_restated = [
+        cid for cid in non_trap_cvm_ids if cid not in used_by_cvm_trap
+    ][:23]
+    tiny_cvm_id = "99.999.999/0001-99"
+    restated_23_plus_tiny = {
+        (cid, m): pair
+        for (cid, m), pair in base_restated.items()
+        if cid in eligible_for_restated
+    }
+    for m in build_specs_v2.RESTATED_METRICS:
+        restated_23_plus_tiny[(tiny_cvm_id, m)] = (Decimal("100000"), Decimal("200000"))
+
+    comps_tiny = [*base_companies, _make_company("cvm", tiny_cvm_id, "TINY CVM SA", mcr=0)]
+    facts_tiny = dict(base_facts)
+    facts_tiny[("cvm", tiny_cvm_id, "total_assets")] = ("999999", Decimal("999999"))
+
+    with pytest.raises(build_specs_v2.SpecsError):
+        build_specs_v2.generate_block_d(comps_tiny, facts_tiny, restated_23_plus_tiny, seed)
+
+    # Case 3: Same 23 restated CVM companies + 1 excluded CVM company with total_assets >= 1,000,000.
+    excl_cvm_id = "06.626.253/0001-51"
+    restated_23_plus_excl = {
+        (cid, m): pair
+        for (cid, m), pair in base_restated.items()
+        if cid in eligible_for_restated
+    }
+    for m in build_specs_v2.RESTATED_METRICS:
+        restated_23_plus_excl[(excl_cvm_id, m)] = (Decimal("100000"), Decimal("200000"))
+    comps_excl_cvm = [*base_companies, _make_company("cvm", excl_cvm_id, "EXCL CVM SA", mcr=0)]
+    facts_excl_cvm = dict(base_facts)
+    facts_excl_cvm[("cvm", excl_cvm_id, "total_assets")] = ("50000000", Decimal("50000000"))
+
+    with pytest.raises(build_specs_v2.SpecsError):
+        build_specs_v2.generate_block_d(comps_excl_cvm, facts_excl_cvm, restated_23_plus_excl, seed)
+
+
+@pytest.mark.parametrize("fail_on_write", [1, 2, 3, 4])
+def test_atomic_build_mid_write_failure_leaves_no_output_or_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fail_on_write: int,
+) -> None:
+    root, calc_dir, restated_path = _write_synthetic_inputs(
+        tmp_path / "repo", tmp_path / "calc", tmp_path / "restated.csv"
+    )
+    parent_dir = tmp_path / "target_parent"
+    out_dir = parent_dir / "specs_out"
+
+    real_write_text = Path.write_text
+    calls = 0
+
+    def failing_write_text(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == fail_on_write:
+            real_write_text(self, data[:15], *args, **kwargs)
+            raise OSError(errno.ENOSPC, f"disk full on write {fail_on_write}")
+        return real_write_text(self, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", failing_write_text)
+
+    rc = build_specs_v2.main(
+        ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+        root=root,
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert f"disk full on write {fail_on_write}" in captured.err
+    assert not out_dir.exists()
+    # No temporary directory left alongside --out
+    assert list(parent_dir.iterdir()) == []
+
+    # Retrying after the failure succeeds cleanly
+    monkeypatch.setattr(Path, "write_text", real_write_text)
+    rc_retry = build_specs_v2.main(
+        ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+        root=root,
+    )
+    assert rc_retry == 0
+    assert [p.name for p in parent_dir.iterdir()] == ["specs_out"]
+    assert (out_dir / "exam" / "specs.jsonl").is_file()
+    assert (out_dir / "exam" / "answers.jsonl").is_file()
+    assert (out_dir / "dev" / "specs.jsonl").is_file()
+    assert (out_dir / "dev" / "answers.jsonl").is_file()
+
+
+def test_atomic_build_rename_failure_and_concurrent_out_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, calc_dir, restated_path = _write_synthetic_inputs(
+        tmp_path / "repo", tmp_path / "calc", tmp_path / "restated.csv"
+    )
+    parent_dir = tmp_path / "target_parent"
+    out_dir = parent_dir / "specs_out"
+
+    # Case 1: rename itself raises OSError
+    real_rename = Path.rename
+
+    def failing_rename(self: Path, target: Path) -> Path:
+        raise OSError(errno.EACCES, "rename denied")
+
+    monkeypatch.setattr(Path, "rename", failing_rename)
+    rc = build_specs_v2.main(
+        ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+        root=root,
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "rename denied" in captured.err
+    assert not out_dir.exists()
+    assert list(parent_dir.iterdir()) == []
+
+    # Case 2: a folder appears at --out while build_specs is running -> must NOT overwrite it
+    sentinel_bytes = b"pre-existing concurrent file\n"
+
+    def racing_rename(self: Path, target: Path) -> Path:
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "keep.txt").write_bytes(sentinel_bytes)
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", racing_rename)
+    rc_race = build_specs_v2.main(
+        ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+        root=root,
+    )
+    assert rc_race == 1
+    captured_race = capsys.readouterr()
+    assert captured_race.out == ""
+    assert "FAIL" in captured_race.err
+    assert (out_dir / "keep.txt").read_bytes() == sentinel_bytes
+    assert [p.name for p in parent_dir.iterdir()] == ["specs_out"]
+
+    # Clean up concurrent dir and confirm retry works
+    monkeypatch.setattr(Path, "rename", real_rename)
+    shutil.rmtree(out_dir)
+    assert (
+        build_specs_v2.main(
+            ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+            root=root,
+        )
+        == 0
+    )
+
+
+def test_atomic_build_cleanup_failure_preserves_original_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, calc_dir, restated_path = _write_synthetic_inputs(
+        tmp_path / "repo", tmp_path / "calc", tmp_path / "restated.csv"
+    )
+    out_dir = tmp_path / "target_parent" / "specs_out"
+
+    def failing_write(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        raise OSError(errno.ENOSPC, "original write failure")
+
+    def failing_rmtree(path: object, *args: object, **kwargs: object) -> None:
+        raise OSError(errno.EACCES, "rmtree blocked")
+
+    monkeypatch.setattr(Path, "write_text", failing_write)
+    monkeypatch.setattr(shutil, "rmtree", failing_rmtree)
+
+    with pytest.raises(OSError, match="original write failure") as exc_info:
+        build_specs_v2.build_specs(root, calc_dir, restated_path, out_dir)
+    assert any("rmtree blocked" in note for note in getattr(exc_info.value, "__notes__", []))
+
+    rc = build_specs_v2.main(
+        ["--calc", str(calc_dir), "--restated", str(restated_path), "--out", str(out_dir)],
+        root=root,
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "original write failure" in captured.err

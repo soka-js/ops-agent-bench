@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import csv
+import errno
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -548,6 +550,143 @@ def test_cross_year_twelve_month_period_root_and_cli_entry(tmp_path: Path) -> No
     )
     assert proc.returncode == 0
     assert "--out" in proc.stdout
+
+
+def _make_simple_restated_root(root: Path, val_2025: str = "110") -> Path:
+    c1 = "10.000.000/0001-01"
+    return _make_dataset(
+        root,
+        companies_rows=[["cvm", c1, "SA", "2025-12-31", "0", "1"]],
+        cvm_2024={
+            "BPA": [
+                _bp_row(c1, "2024-12-31", "MIL", "ÚLTIMO", "2024-12-31", "1", "Ativo Total", "100")
+            ]
+        },
+        cvm_2025={
+            "BPA": [
+                _bp_row(c1, "2025-12-31", "MIL", "PENÚLTIMO", "2024-12-31", "1", "Ativo Total", val_2025)
+            ]
+        },
+    )
+
+
+@pytest.mark.parametrize("has_previous", [False, True])
+def test_atomic_write_mid_write_failure_preserves_destination_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    has_previous: bool,
+) -> None:
+    root = _make_simple_restated_root(tmp_path / "repo")
+    out_dir = tmp_path / "out"
+    dest = out_dir / "restated.csv"
+    prev_bytes = b"company_id,metric,filed_2024,filed_2025\n99,total_assets,1,2\n"
+    if has_previous:
+        out_dir.mkdir(parents=True)
+        dest.write_bytes(prev_bytes)
+
+    real_write_text = Path.write_text
+
+    def failing_write(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        # Simulate partial write followed by ENOSPC (OSError(28))
+        real_write_text(self, data[:10], *args, **kwargs)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", failing_write)
+
+    rc = restated.main(["--out", str(out_dir)], root=root)
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "No space left on device" in captured.err
+
+    if has_previous:
+        assert dest.read_bytes() == prev_bytes
+        assert [p.name for p in out_dir.iterdir()] == ["restated.csv"]
+    else:
+        assert not dest.exists()
+        assert list(out_dir.iterdir()) == []
+
+    # Retrying after the failure succeeds cleanly
+    monkeypatch.setattr(Path, "write_text", real_write_text)
+    assert restated.main(["--out", str(out_dir)], root=root) == 0
+    assert dest.read_text(encoding="utf-8") == (
+        "company_id,metric,filed_2024,filed_2025\n"
+        "10.000.000/0001-01,total_assets,100000,110000\n"
+    )
+    assert [p.name for p in out_dir.iterdir()] == ["restated.csv"]
+
+
+@pytest.mark.parametrize("has_previous", [False, True])
+def test_atomic_write_replace_failure_preserves_destination_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    has_previous: bool,
+) -> None:
+    root = _make_simple_restated_root(tmp_path / "repo")
+    out_dir = tmp_path / "out"
+    dest = out_dir / "restated.csv"
+    prev_bytes = b"company_id,metric,filed_2024,filed_2025\n99,total_assets,1,2\n"
+    if has_previous:
+        out_dir.mkdir(parents=True)
+        dest.write_bytes(prev_bytes)
+
+    real_replace = os.replace
+
+    def failing_replace(src: object, dst: object) -> None:
+        raise OSError(errno.EACCES, "replace blocked")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    rc = restated.main(["--out", str(out_dir)], root=root)
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "replace blocked" in captured.err
+
+    if has_previous:
+        assert dest.read_bytes() == prev_bytes
+        assert [p.name for p in out_dir.iterdir()] == ["restated.csv"]
+    else:
+        assert not dest.exists()
+        assert list(out_dir.iterdir()) == []
+
+    # Retrying succeeds
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert restated.main(["--out", str(out_dir)], root=root) == 0
+    assert [p.name for p in out_dir.iterdir()] == ["restated.csv"]
+
+
+def test_atomic_write_cleanup_failure_preserves_original_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _make_simple_restated_root(tmp_path / "repo")
+    out_dir = tmp_path / "out"
+
+    def failing_write(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        raise OSError(errno.ENOSPC, "disk full original")
+
+    def failing_unlink(self: Path, *args: object, **kwargs: object) -> None:
+        raise OSError(errno.EACCES, "cleanup denied")
+
+    monkeypatch.setattr(Path, "write_text", failing_write)
+    monkeypatch.setattr(Path, "unlink", failing_unlink)
+
+    with pytest.raises(OSError, match="disk full original") as exc_info:
+        restated.run_restated(root, out_dir)
+    assert any("cleanup denied" in note for note in getattr(exc_info.value, "__notes__", []))
+
+    rc = restated.main(["--out", str(out_dir)], root=root)
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "FAIL" in captured.err
+    assert "disk full original" in captured.err
 
 
 def test_invalid_dre_start_date_fails(tmp_path: Path) -> None:

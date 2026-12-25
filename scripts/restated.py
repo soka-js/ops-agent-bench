@@ -9,7 +9,9 @@ import argparse
 import contextlib
 import csv
 import io
+import os
 import sys
+import tempfile
 import zipfile
 from collections import defaultdict
 from decimal import Decimal
@@ -189,6 +191,22 @@ def _format_csv_line(fields: list[str]) -> str:
     return buf.getvalue()
 
 
+def _write_text_atomic(dest: Path, content: str) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".restated_tmp_", dir=dest.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_text(content, encoding="utf-8", newline="\n")
+        os.replace(tmp_path, dest)
+    except BaseException as exc:
+        try:
+            tmp_path.unlink()
+        except OSError as cleanup_exc:
+            exc.add_note(f"cleanup failed for {tmp_path}: {cleanup_exc}")
+        raise
+
+
 def run_restated(root: Path, out_dir: Path) -> int:
     """Compute restated.csv from frozen CVM 2024 and 2025 ZIPs and write to out_dir."""
     sources = load_sources(root)
@@ -220,10 +238,9 @@ def run_restated(root: Path, out_dir: Path) -> int:
             )
 
     lines.sort()
-    out_dir.mkdir(parents=True, exist_ok=True)
     header_line = _format_csv_line(RESTATED_HEADER)
     content = "\n".join([header_line, *lines]) + "\n"
-    (out_dir / "restated.csv").write_text(content, encoding="utf-8", newline="\n")
+    _write_text_atomic(out_dir / "restated.csv", content)
     return len(lines)
 
 
