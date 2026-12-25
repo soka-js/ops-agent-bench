@@ -18,7 +18,7 @@ estándar, `duckdb` donde se indica y `pytest`. Si falta una decisión, no la to
 
 ## Archivos
 Crea solo `scripts/models.py`, `scripts/agent.py`, `prompts/agent_v1.md` y `tests/test_agent.py`. En
-`.gitignore`, agrega la línea `runs/`.
+`.gitignore`, agrega la línea `runs/`. Puedes agregar grupos a `tests/mutants_accepted.toml`.
 
 ## 1. `scripts/models.py`
 - `ToolCall(id, name, arguments)`, `Usage(input_tokens, output_tokens)` y
@@ -76,11 +76,17 @@ herramientas en un mismo paso; `--resume` con cada diferencia; una respuesta que
 cual; y que el prompt no contiene las palabras `scale`, `bank`, `segment`, `consolidated` ni `MIL`.
 
 ## Calidad de las pruebas
-La vez anterior, 9 de 10 errores puestos a propósito pasaron sin que las pruebas los notaran. Esta vez
-se va a repetir ese ensayo sobre tu código. Antes de entregar, hazlo tú: copia el código a
-`build/mut/`, rompe al menos 12 reglas distintas de esta tarea, una por una, y comprueba que alguna
-prueba falle con cada una. Agrega las pruebas que falten, borra `build/mut/` y pon la lista de los
-cambios en tu resumen.
+Se mide como dice `docs/adr/0014-calidad-de-las-pruebas.md`. Antes de entregar, corre:
+
+```
+python scripts/mutate.py scripts/agent.py --tests tests/test_agent.py
+python scripts/mutate.py scripts/models.py --tests tests/test_agent.py
+```
+Si tus pruebas leen algo fuera de `scripts/`, `tests/`, `config/` y `prompts/`, agrégalo con `--also`
+(nunca el examen). Escribe las pruebas que falten hasta que diga `0 pending`. Un cambio que no altera
+ningún resultado se agrega a `tests/mutants_accepted.toml`, en un grupo nuevo con su razón. Uno que rompe
+una regla de esta tarea no se acepta nunca: se escribe la prueba. No cambies `scripts/mutate.py` ni los
+grupos que ya existen. En el resumen, pon la línea de totales de cada corrida.
 
 ## Entrega
 - Un commit en la rama actual, solo con los archivos de esta tarea.

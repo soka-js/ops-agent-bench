@@ -18,3 +18,4 @@ que él responda.
 | [D11](0011-datos-y-herramientas.md) | Un almacén común y cuatro herramientas de datos crudos | aprobada 2026-12-24 |
 | [D12](0012-linea-base.md) | Línea base sin IA: piso y búsqueda por palabras | aprobada 2026-12-24 |
 | [D13](0013-ciclo-del-agente.md) | Ciclo del agente: propio, sin proveedor, con registro completo | aprobada 2026-12-24 |
+| [D14](0014-calidad-de-las-pruebas.md) | Calidad de las pruebas: lista completa de cambios mecánicos en vez de ensayos de 12 | aprobada 2026-12-24 |

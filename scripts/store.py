@@ -6,6 +6,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import errno
 import shutil
 import sys
@@ -114,7 +115,10 @@ def _read_header(path: Path, source: dict[str, Any], member: str) -> list[str]:
         raise StoreError(f"{member}: invalid {encoding} header: {exc}") from exc
     if not first_line:
         raise StoreError(f"{member}: file is empty")
-    header, _ = data.split_line(first_line.rstrip("\r\n"), source)
+    try:
+        header, _ = data.split_line(first_line.rstrip("\r\n"), source)
+    except csv.Error as exc:
+        raise StoreError(f"{member}: invalid header, broken quotes: {exc}") from exc
     if not header or any(col == "" for col in header):
         raise StoreError(f"{member}: invalid header {header!r}")
     if len(set(header)) != len(header):

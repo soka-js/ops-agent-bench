@@ -1,0 +1,244 @@
+# Changes to a script that no test notices, and why that is fine (ADR 0014).
+# A change that breaks a written rule never goes here. scripts/mutate.py reads this file.
+
+[[accepted]]
+reason = "Another check gives the same result: the text comes back as it is, or a later check refuses it with the same kind of error."
+ids = [
+  "bca2db9b69",  # tools.py _format_sec_date: always false | raw == "" -> False
+  "615b5dd2c5",  # tools.py _parse_number_node: always false | isinstance(node.value, bool) or not isinstance(node.value, ( -> False
+  "d18d7292cd",  # tools.py _parse_number_node: drop condition 1 | isinstance(node.value, bool) or not isinstance(node.value, ( -> (not isinstance(node.value, (int, float)))
+  "1784c60e05",  # tools.py _parse_number_node: drop condition 2 | isinstance(node.value, bool) or not isinstance(node.value, ( -> (isinstance(node.value, bool))
+  "0f28f9cc11",  # tools.py _parse_number_node: delete statement | raise ToolError(f"unsupported literal in expression: {node.v -> pass
+  "8841c6cddc",  # tools.py _parse_number_node: other text | "_" -> '_~'
+  "1cb36b2b55",  # tools.py _parse_number_node: always false | "_" in raw -> False
+  "0951765d16",  # tools.py _parse_number_node: delete statement | raise ToolError(f"underscores are not allowed in numeric lit -> pass
+  "d08d88c8a4",  # tools.py _parse_number_node: always false | not value.is_finite() -> False
+  "00c0857a81",  # tools.py _parse_number_node: delete statement | raise ToolError(f"non-finite numeric literal: {raw!r}") -> pass
+  "a196ca8a2c",  # tools.py _eval_ast_node: always true | isinstance(node.op, ast.USub) -> True
+  "5daffd2ec5",  # tools.py _eval_ast_node: delete statement | raise ToolError(f"unsupported unary operator: {type(node.op) -> pass
+  "f3ebe64bf2",  # tools.py _eval_ast_node: always false | right == 0 -> False
+  "e75a256e76",  # tools.py _eval_ast_node: delete statement | raise ToolError("division by zero") -> pass
+  "611e925c7a",  # tools.py _eval_ast_node: delete statement | raise ToolError(f"unsupported operator: {type(node.op).__nam -> pass
+  "5f5abf7d0e",  # tools.py _format_decimal: always false | not value.is_finite() -> False
+  "72a93574f8",  # tools.py _format_decimal: delete statement | raise ToolError("expression produced a non-finite result") -> pass
+  "c5990ea82c",  # tools.py _format_decimal: delete statement | raise ToolError("result exceeds supported decimal range") fr -> pass
+  "89cbd9c996",  # tools.py calculate_expression: always false | not expr -> False
+  "68023e3847",  # tools.py calculate_expression: delete statement | raise ToolError("expression must not be empty") -> pass
+]
+
+[[accepted]]
+reason = "Same result by another path: no rows for an empty list or past the end, and all() of no words is true."
+ids = [
+  "66f68f7d67",  # tools.py Toolbox._fetch_sec_company_details: always false | not ciks -> False
+  "12f84cb892",  # tools.py Toolbox._fetch_cvm_company_details: always false | not cnpjs -> False
+  "797ffd92ba",  # tools.py Toolbox._get_sec_values: comparison | >= -> >
+  "28373188e1",  # tools.py Toolbox._get_cvm_values: comparison | >= -> >
+  "54f6b7b8ae",  # tools.py Toolbox._search_sec_accounts: drop condition 1 | not words or exact_norm == normalize_text(tag) or all(w in h -> (exact_norm == normalize_text(tag)) or (all(w in haystack fo
+  "2334722d7d",  # tools.py Toolbox._search_cvm_accounts: drop condition 1 | not words or all(w in haystack for w in words) -> (all(w in haystack for w in words))
+]
+
+[[accepted]]
+reason = "Same digits: the text has 8 characters, and the zeros that quantize adds are removed at the end."
+ids = [
+  "56f9976a11",  # tools.py _format_sec_date: open slice | 8 ->
+  "bd24d67719",  # tools.py _format_sec_date: plus one | 8 -> 9
+  "7b137af33f",  # tools.py _format_decimal: always true | isinstance(exponent, int) and exponent < -12 -> True
+  "b33537b125",  # tools.py _format_decimal: drop condition 1 | isinstance(exponent, int) and exponent < -12 -> (exponent < -12)
+  "d92a347456",  # tools.py _format_decimal: drop condition 2 | isinstance(exponent, int) and exponent < -12 -> (isinstance(exponent, int))
+  "e2a131ab7f",  # tools.py _format_decimal: comparison | < -> <=
+  "03f87fe619",  # tools.py _format_decimal: drop operator | -12 -> (12)
+  "4cc3aec75a",  # tools.py _format_decimal: minus one | 12 -> 11
+  "985bdc7bb8",  # tools.py _format_decimal: other text | "0" -> '0~'
+  "010a556fd7",  # tools.py _format_decimal: other text | "." -> '.~'
+  "aa489aa745",  # tools.py _format_decimal: other text | "" -> '~'
+  "99fb638add",  # tools.py _format_decimal: swap order | "", "-0" -> "-0", ""
+]
+
+[[accepted]]
+reason = "Same digits: a result with more than 12 decimals has at most 37 whole digits, so 50 digits of precision are always enough."
+ids = [
+  "0f6619cde9",  # tools.py _format_decimal: max for min | max(DECIMAL_PRECISION, max(0, adjusted) + 15) -> min(DECIMAL_PRECISION, max(0, adjusted) + 15)
+  "16196e3f34",  # tools.py _format_decimal: max for min | max(0, adjusted) -> min(0, adjusted)
+  "266cdc667d",  # tools.py _format_decimal: plus one | 0 -> 1
+  "e0ae1398b1",  # tools.py _format_decimal: arithmetic | + -> -
+  "dc41e3fde9",  # tools.py _format_decimal: minus one | 15 -> 14
+  "3d87868e71",  # tools.py _format_decimal: plus one | 15 -> 16
+]
+
+[[accepted]]
+reason = "The same for Python: equal type, equal name, or the order inside isinstance and except."
+ids = [
+  "48d7def9ff",  # tools.py _validate_args: other text | "utf-8" -> 'utf-8~'
+  "3796a9a484",  # tools.py _parse_number_node: drop str() | str(node.value) -> (node.value)
+  "f6b46f7cc9",  # tools.py _parse_number_node: always the second | str(node.value) if segment is None else segment.strip() -> (segment.strip())
+  "5eae846315",  # tools.py _parse_number_node: drop .strip() | segment.strip() -> segment
+  "16c6b27cd1",  # tools.py Toolbox.__init__: drop str() | str(self._path) -> (self._path)
+  "bf4741f623",  # tools.py _parse_number_node: swap order | int, float -> float, int
+  "e282c53920",  # tools.py calculate_expression: swap order | SyntaxError, RecursionError -> RecursionError, SyntaxError
+  "7db8258855",  # tools.py calculate_expression: swap order | InvalidOperation, Overflow -> Overflow, InvalidOperation
+  "4c33323703",  # tools.py calculate_expression: swap order | Overflow, RecursionError -> RecursionError, Overflow
+]
+
+[[accepted]]
+reason = "Only the order of the names inside an error message."
+ids = [
+  "dafbf46948",  # tools.py _validate_args: drop sorted() | sorted(expected - provided) -> (expected - provided)
+]
+
+[[accepted]]
+reason = "The rows are grouped by company or put in a set afterwards."
+ids = [
+  "1b38ae2209",  # tools.py Toolbox._fetch_cvm_company_details: sql: ORDER BY without CNPJ_CIA
+  "1222333ef7",  # tools.py Toolbox._fetch_cvm_company_details: sql: ORDER BY without CNPJ_CIA
+  "493df31a23",  # tools.py Toolbox._get_company_index: sql: DISTINCT -> nothing
+  "77a74764e6",  # tools.py Toolbox._get_company_index: sql: DISTINCT -> nothing
+]
+
+[[accepted]]
+reason = "Only speed: the index of names is built again on each call."
+ids = [
+  "f016f0f3c2",  # tools.py Toolbox._get_company_index: always true | self._company_index is None -> True
+]
+
+[[accepted]]
+reason = "No written rule: a sign before a number rounds it and checks its size one step earlier. It only shows with more than 50 digits or exponents beyond a million."
+ids = [
+  "063366be25",  # tools.py _eval_ast_node: drop operator | +operand -> (operand)
+]
+
+[[accepted]]
+reason = "Keeps DuckDB from downloading extensions. It changes no result, and no test may use the network."
+ids = [
+  "b3f22d66a0",  # tools.py Toolbox.__init__: delete statement | self._con.execute("SET autoinstall_known_extensions = false" -> pass
+]
+
+[[accepted]]
+reason = "The scripts folder goes in sys.path either way: twice, or in second place."
+ids = [
+  "d9e8dc6c6f",  # store.py module: always true | _SCRIPTS_DIR not in sys.path -> True
+  "1b9b8dfaa2",  # store.py module: plus one | 0 -> 1
+]
+
+[[accepted]]
+reason = "Order of loading and order of the columns. The definition and the INSERT use the same list, and the tools always sort and ask by name."
+ids = [
+  "452ce6a319",  # store.py module: swap order | ("BPP", False), ("DRE", True) -> ("DRE", True), ("BPP", False)
+  "a29b3fc788",  # store.py module: swap order | ("DRE", True), ("DFC_MD", True) -> ("DFC_MD", True), ("DRE", True)
+  "16c3a72670",  # store.py module: swap order | ("DFC_MD", True), ("DFC_MI", True) -> ("DFC_MI", True), ("DFC_MD", True)
+  "3e7dbbc216",  # store.py module: swap order | "con", "ind" -> "ind", "con"
+  "f39a93562a",  # store.py module: swap order | "CNPJ_CIA", "DT_REFER" -> "DT_REFER", "CNPJ_CIA"
+  "1811ae1b0a",  # store.py module: swap order | "DT_REFER", "VERSAO" -> "VERSAO", "DT_REFER"
+  "69fbd5b53f",  # store.py module: swap order | "VERSAO", "DENOM_CIA" -> "DENOM_CIA", "VERSAO"
+  "d652f1dfb7",  # store.py module: swap order | "DENOM_CIA", "CD_CVM" -> "CD_CVM", "DENOM_CIA"
+  "7a7014ae0a",  # store.py module: swap order | "CD_CVM", "GRUPO_DFP" -> "GRUPO_DFP", "CD_CVM"
+  "3fafe86244",  # store.py module: swap order | "GRUPO_DFP", "MOEDA" -> "MOEDA", "GRUPO_DFP"
+  "f8091ac97b",  # store.py module: swap order | "MOEDA", "ESCALA_MOEDA" -> "ESCALA_MOEDA", "MOEDA"
+  "6d0d4bbb13",  # store.py module: swap order | "ESCALA_MOEDA", "ORDEM_EXERC" -> "ORDEM_EXERC", "ESCALA_MOEDA"
+  "62174fdb48",  # store.py module: swap order | "ORDEM_EXERC", "DT_INI_EXERC" -> "DT_INI_EXERC", "ORDEM_EXERC"
+  "c6770be4ec",  # store.py module: swap order | "DT_INI_EXERC", "DT_FIM_EXERC" -> "DT_FIM_EXERC", "DT_INI_EXERC"
+  "39fbe5497e",  # store.py module: swap order | "DT_FIM_EXERC", "CD_CONTA" -> "CD_CONTA", "DT_FIM_EXERC"
+  "5d81509af7",  # store.py module: swap order | "CD_CONTA", "DS_CONTA" -> "DS_CONTA", "CD_CONTA"
+  "e1b64e3670",  # store.py module: swap order | "DS_CONTA", "VL_CONTA" -> "VL_CONTA", "DS_CONTA"
+  "9fd6280685",  # store.py module: swap order | "VL_CONTA", "ST_CONTA_FIXA" -> "ST_CONTA_FIXA", "VL_CONTA"
+]
+
+[[accepted]]
+reason = "The names come from this file, not from the data, and have no quotes."
+ids = [
+  "8528177df6",  # store.py _sql_ident: other text | '"' -> '"~'
+  "0c03b96791",  # store.py _sql_ident: other text | '""' -> '""~'
+  "7f5ae3ddcb",  # store.py _load_sec_tables: drop _sql_ident() | _sql_ident(table_name) -> (table_name)
+  "581381c36a",  # store.py _load_sec_tables: drop _sql_ident() | _sql_ident(table_name) -> (table_name)
+  "9bd61f7f6e",  # store.py _cvm_select_expressions: drop _sql_ident() | _sql_ident(col) -> (col)
+  "cac9f2a8ad",  # store.py _load_cvm_table: drop _sql_ident() | _sql_ident(col) -> (col)
+]
+
+[[accepted]]
+reason = "Another check stops the build with an error that names the file: the header is never an empty list, each table is counted, and the move refuses to overwrite."
+ids = [
+  "7fac7ad77f",  # store.py _read_header: drop condition 1 | not header or any(col == "" for col in header) -> (any(col == "" for col in header))
+  "ff7a43c1e4",  # store.py _load_cvm_table: always false | final_count != expected_total -> False
+  "d62fedcc09",  # store.py _load_cvm_table: delete statement | raise StoreError( f"cvm_line: total {final_count} rows does  -> pass
+  "30aa6d5d04",  # store.py build_store: always false | out_path.exists() -> False
+  "592af4a769",  # store.py build_store: delete statement | raise StoreError(f"output file already exists: {out_path}") -> pass
+]
+
+[[accepted]]
+reason = "Only frees disk space earlier: the temporary folder is always deleted at the end."
+ids = [
+  "04e40abe65",  # store.py _load_sec_tables: always false | extracted.exists() -> False
+  "7847488ec8",  # store.py _load_sec_tables: always true | extracted.exists() -> True
+  "73bd8aeddc",  # store.py _load_sec_tables: delete statement | extracted.unlink() -> pass
+  "caf15dc69f",  # store.py _load_cvm_member: always false | extracted.exists() -> False
+  "1b8e6ceb77",  # store.py _load_cvm_member: always true | extracted.exists() -> True
+  "4f920efb0f",  # store.py _load_cvm_member: delete statement | extracted.unlink() -> pass
+  "8f1ad2424d",  # store.py _load_cvm_member: always false | extracted.exists() -> False
+  "425a7f7d22",  # store.py _load_cvm_member: always true | extracted.exists() -> True
+  "d874092f08",  # store.py _load_cvm_member: delete statement | extracted.unlink() -> pass
+]
+
+[[accepted]]
+reason = "The same for Python and DuckDB: a path or its text, the order inside except, the name of a temporary file, and a root folder that always exists."
+ids = [
+  "2921a7df03",  # store.py _move_db_safely: drop str() | str(src) -> (src)
+  "afbd54d1ec",  # store.py _move_db_safely: drop str() | str(dst) -> (dst)
+  "d57807f0ee",  # store.py build_store: drop str() | str(tmp_db) -> (tmp_db)
+  "d9498b0cd9",  # store.py main: swap order | StoreError, data.DataError -> data.DataError, StoreError
+  "51df28e532",  # store.py build_store: other text | "store_tmp_" -> 'store_tmp_~'
+  "8e251b7730",  # store.py build_store: other text | "store.duckdb" -> 'store.duckdb~'
+  "46311c25ce",  # store.py build_store: flip | True -> False
+]
+
+[[accepted]]
+reason = "Keeps DuckDB from downloading extensions while building. It changes no result, and no test may use the network."
+ids = [
+  "380114fd2b",  # store.py build_store: delete statement | con.execute("SET autoinstall_known_extensions = false") -> pass
+]
+
+[[accepted]]
+reason = "The same encoding by another name, and the words of the help."
+ids = [
+  "969a49f465",  # store.py main: other text | "utf-8" -> 'utf-8~'
+  "637bb895d5",  # store.py main: other text | "output DuckDB file path" -> 'output DuckDB file path~'
+]
+
+[[accepted]]
+reason = "Only which argument or source the error names first when several are wrong."
+ids = [
+  "70b9bf2fc7",  # tools.py Toolbox._search_accounts: swap order | "source", "company_id" -> "company_id", "source"
+  "93e663934c",  # tools.py Toolbox._search_accounts: swap order | "company_id", "text" -> "text", "company_id"
+  "4fa09e1447",  # tools.py Toolbox._get_values: swap order | "source", "company_id" -> "company_id", "source"
+  "f7c7e7a60d",  # tools.py Toolbox._get_values: swap order | "company_id", "account" -> "account", "company_id"
+  "bce1408070",  # store.py build_store: swap order | "sec", "cvm" -> "cvm", "sec"
+]
+
+[[accepted]]
+reason = "Unreachable: the divisor is compared with zero before."
+ids = [
+  "1dc48d7eb8",  # tools.py calculate_expression: delete statement | raise ToolError("division by zero") from exc -> pass
+]
+
+[[accepted]]
+reason = "Python adds the scripts folder to sys.path by itself. It only matters when Python runs with -P, which this project does not use."
+ids = [
+  "cf065fc7ce",  # store.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
+  "0537867f8d",  # store.py module: always false | _SCRIPTS_DIR not in sys.path -> False
+  "74de632dbc",  # store.py module: comparison | not in -> in
+  "4c637adc5d",  # store.py module: delete statement | sys.path.insert(0, _SCRIPTS_DIR) -> pass
+]
+
+[[accepted]]
+reason = "Only matters if one accession number had several rows. No written rule says which name to use then, and the current files have none."
+ids = [
+  "164e7827ed",  # tools.py Toolbox._fetch_sec_company_details: comparison | > -> >=
+  "55f4669a9c",  # tools.py Toolbox._fetch_sec_company_details: sql: ORDER BY without cik
+]
+
+[[accepted]]
+reason = "Only the console: accents, characters that the console cannot show once the store is already built, or an output without reconfigure."
+ids = [
+  "c903fdae7d",  # store.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
+  "cfa081e200",  # store.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
+  "6105965f4b",  # store.py main: other text | "reconfigure" -> 'reconfigure~'
+  "8db405cc6b",  # store.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
+]

@@ -17,7 +17,8 @@ estándar, `duckdb` donde se indica y `pytest`. Si falta una decisión, no la to
 `scripts/tools.py` para consultar y `scripts/grade.py` para medir. Python puro.
 
 ## Archivos
-Crea solo `scripts/baseline.py` y `tests/test_baseline.py`.
+Crea solo `scripts/baseline.py` y `tests/test_baseline.py`. Puedes agregar grupos a
+`tests/mutants_accepted.toml`.
 
 ```
 scripts/baseline.py --system floor --split dev --store build/store.duckdb --out build/baseline/floor-dev.jsonl
@@ -73,11 +74,17 @@ sin fila, una comparación, un cociente, que `--no-glossary` no usa el glosario 
 `answers.jsonl`.
 
 ## Calidad de las pruebas
-La vez anterior, 9 de 10 errores puestos a propósito pasaron sin que las pruebas los notaran. Esta vez
-se va a repetir ese ensayo sobre tu código. Antes de entregar, hazlo tú: copia el código a
-`build/mut/`, rompe al menos 12 reglas distintas de esta tarea, una por una, y comprueba que alguna
-prueba falle con cada una. Agrega las pruebas que falten, borra `build/mut/` y pon la lista de los
-cambios en tu resumen.
+Se mide como dice `docs/adr/0014-calidad-de-las-pruebas.md`. Antes de entregar, corre:
+
+```
+python scripts/mutate.py scripts/baseline.py --tests tests/test_baseline.py
+```
+Si tus pruebas leen algo fuera de `scripts/`, `tests/`, `config/` y `prompts/`, agrégalo con `--also`
+(nunca el examen). Escribe las pruebas que falten hasta que diga `0 pending`. Un cambio que no altera
+ningún resultado, o que solo mueve un peso, el glosario o el umbral, se agrega a
+`tests/mutants_accepted.toml`, en un grupo nuevo con su razón. Uno que rompe una regla de esta tarea no
+se acepta nunca: se escribe la prueba. No cambies `scripts/mutate.py` ni los grupos que ya existen. En el
+resumen, pon la línea de totales de cada corrida.
 
 ## Entrega
 - Un commit en la rama actual, solo con los archivos de esta tarea.

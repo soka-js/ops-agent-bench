@@ -45,6 +45,7 @@ python -m pytest
 python scripts/data.py plan                 # consulta los servidores, no escribe
 python scripts/data.py download --confirm   # descarga, verifica y congela
 python scripts/data.py verify               # revisa lo que ya está en disco
+python scripts/mutate.py scripts/tools.py --tests tests/test_tools.py tests/test_store_and_tools_rules.py
 ```
 `--source cvm` o `--source sec` limita a una fuente. Requiere Python 3.11+.
 
@@ -100,6 +101,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)).
 - Almacén y herramientas en la rama `herramientas`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
+- **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
+  tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
 - El examen no se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
 - El agente y la línea base solo pueden ver `questions.jsonl`. Nada que corra un agente debe
   tener acceso al resto de `benchmark/`.
@@ -109,6 +112,6 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Tarea 14: cerrar las herramientas, y después la línea base (tarea 12) y el ciclo del agente con un
+Tarea 16: cerrar las herramientas, y después la línea base (tarea 12) y el ciclo del agente con un
 modelo simulado (tarea 13). Falta que SOKA decida el proveedor, el modelo, el presupuesto y dónde vive
 la llave. El examen no se corre antes de eso.
