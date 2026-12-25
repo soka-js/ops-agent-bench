@@ -242,3 +242,228 @@ ids = [
   "6105965f4b",  # store.py main: other text | "reconfigure" -> 'reconfigure~'
   "8db405cc6b",  # store.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
 ]
+
+[[accepted]]
+reason = "Baseline glossary and stopword entries have no written rule fixing individual words (ADR 0014)."
+ids = [
+  "9d91920348",  # baseline.py module: value of the next key | "atividades" -> "atividade"
+  "af7903d253",  # baseline.py module: value of the next key | "atividade" -> "amortizacao"
+  "8ec4aade43",  # baseline.py module: value of the next key | "amortizacao" -> "ativo"
+  "ce770aea50",  # baseline.py module: value of the next key | "capital" -> "caixa"
+  "4102a8339e",  # baseline.py module: value of the next key | "controladores" -> "custo"
+  "f12cf371ae",  # baseline.py module: value of the next key | "custo" -> "custos"
+  "9bdb0fc4f7",  # baseline.py module: value of the next key | "custos" -> "circulante"
+  "3453817441",  # baseline.py module: value of the next key | "divida" -> "depreciacao"
+  "eaec391e98",  # baseline.py module: value of the next key | "depreciacao" -> "dividendo"
+  "14ab5607d8",  # baseline.py module: value of the next key | "dividendo" -> "dividendos"
+  "2aca12fca2",  # baseline.py module: value of the next key | "dividendos" -> "patrimonio"
+  "ca741794c7",  # baseline.py module: value of the next key | "patrimonio" -> "equivalente"
+  "94afca3a35",  # baseline.py module: value of the next key | "equivalente" -> "equivalentes"
+  "9502c4905d",  # baseline.py module: value of the next key | "equivalentes" -> "despesa"
+  "82232f2943",  # baseline.py module: value of the next key | "despesa" -> "despesas"
+  "6d5dbbc37b",  # baseline.py module: value of the next key | "despesas" -> "financeiro"
+  "d29e30dcb6",  # baseline.py module: value of the next key | "financeiro" -> "financiamento"
+  "a9795b8eea",  # baseline.py module: value of the next key | "financiamento" -> "fluxo"
+  "ecf5164186",  # baseline.py module: value of the next key | "fluxo" -> "bem"
+  "1e8acd25a4",  # baseline.py module: value of the next key | "bem" -> "bens"
+  "1f1882493c",  # baseline.py module: value of the next key | "bens" -> "bruto"
+  "fce7947e81",  # baseline.py module: value of the next key | "bruto" -> "lucro"
+  "f0d30a25a5",  # baseline.py module: value of the next key | "intangivel" -> "juros"
+  "05cdd9b121",  # baseline.py module: value of the next key | "juros" -> "estoques"
+  "bb573646cd",  # baseline.py module: value of the next key | "estoques" -> "estoque"
+  "ee44d6afe4",  # baseline.py module: value of the next key | "estoque" -> "investimento"
+  "b32c515edc",  # baseline.py module: value of the next key | "investimento" -> "passivo"
+  "4e74bb15f3",  # baseline.py module: value of the next key | "passivo" -> "emprestimo"
+  "d4857ce709",  # baseline.py module: value of the next key | "emprestimo" -> "emprestimos"
+  "298db5604a",  # baseline.py module: value of the next key | "emprestimos" -> "prejuizo"
+  "d6bc3ae060",  # baseline.py module: value of the next key | "prejuizo" -> "minoritarios"
+  "01e0d7be1e",  # baseline.py module: value of the next key | "minoritarios" -> "liquido"
+  "ed85bcb13d",  # baseline.py module: value of the next key | "liquido" -> "operacionais"
+  "321575d2b8",  # baseline.py module: value of the next key | "operacao" -> "operacoes"
+  "d633eec660",  # baseline.py module: value of the next key | "operacoes" -> "controladora"
+  "c75b1aa38a",  # baseline.py module: value of the next key | "controladora" -> "pagar"
+  "3af1f6cede",  # baseline.py module: value of the next key | "pagar" -> "periodo"
+  "9ed7c0c436",  # baseline.py module: value of the next key | "periodo" -> "lucro"
+  "ab654bc290",  # baseline.py module: value of the next key | "lucro" -> "receber"
+  "8cfc577a03",  # baseline.py module: value of the next key | "receber" -> "reserva"
+  "e94e3553d7",  # baseline.py module: value of the next key | "reserva" -> "reservas"
+  "a660c1be04",  # baseline.py module: value of the next key | "reservas" -> "receita"
+  "f9f5c782ba",  # baseline.py module: value of the next key | "receita" -> "venda"
+  "3d6598e192",  # baseline.py module: value of the next key | "venda" -> "servico"
+  "b0795a3824",  # baseline.py module: value of the next key | "servico" -> "servicos"
+  "8e132295b7",  # baseline.py module: value of the next key | "servicos" -> "acao"
+  "dcf61da4b1",  # baseline.py module: value of the next key | "acao" -> "acoes"
+  "9958b97dae",  # baseline.py module: value of the next key | "acoes" -> "imposto"
+  "8274718083",  # baseline.py module: value of the next key | "imposto" -> "impostos"
+  "75e17eef02",  # baseline.py module: value of the next key | "impostos" -> "atividades"
+  "92385fab45",  # baseline.py module: other text | "a" -> 'a~'
+  "75d05bead8",  # baseline.py module: other text | "an" -> 'an~'
+  "9c2f63b119",  # baseline.py module: other text | "and" -> 'and~'
+  "17a6d9c9f8",  # baseline.py module: other text | "ao" -> 'ao~'
+  "ac0ec5b59c",  # baseline.py module: other text | "aos" -> 'aos~'
+  "9689cdfd1a",  # baseline.py module: other text | "are" -> 'are~'
+  "1671775c5d",  # baseline.py module: other text | "as" -> 'as~'
+  "d0cba3e5c1",  # baseline.py module: other text | "at" -> 'at~'
+  "6a10033307",  # baseline.py module: other text | "both" -> 'both~'
+  "37e4d4b2bf",  # baseline.py module: other text | "by" -> 'by~'
+  "de8a2f32e1",  # baseline.py module: other text | "com" -> 'com~'
+  "5d8c679c4d",  # baseline.py module: other text | "da" -> 'da~'
+  "219de23ace",  # baseline.py module: other text | "das" -> 'das~'
+  "e8c8f81add",  # baseline.py module: other text | "de" -> 'de~'
+  "c9b32f2e68",  # baseline.py module: other text | "do" -> 'do~'
+  "8d6bcfc73c",  # baseline.py module: other text | "dos" -> 'dos~'
+  "b9f9855b6e",  # baseline.py module: other text | "e" -> 'e~'
+  "a47e63b050",  # baseline.py module: other text | "em" -> 'em~'
+  "d02d199c81",  # baseline.py module: other text | "for" -> 'for~'
+  "0fa8399ef4",  # baseline.py module: other text | "from" -> 'from~'
+  "40badc028d",  # baseline.py module: other text | "in" -> 'in~'
+  "4b46f659f5",  # baseline.py module: other text | "is" -> 'is~'
+  "5e3a737f58",  # baseline.py module: other text | "its" -> 'its~'
+  "52f7fc92f5",  # baseline.py module: other text | "na" -> 'na~'
+  "459a3ca823",  # baseline.py module: other text | "no" -> 'no~'
+  "991fc515ad",  # baseline.py module: other text | "of" -> 'of~'
+  "00e8146f29",  # baseline.py module: other text | "on" -> 'on~'
+  "c043537926",  # baseline.py module: other text | "or" -> 'or~'
+  "cec94ef593",  # baseline.py module: other text | "os" -> 'os~'
+  "a651f0b7dd",  # baseline.py module: other text | "ou" -> 'ou~'
+  "8c8b162c06",  # baseline.py module: other text | "para" -> 'para~'
+  "b02b9e74e9",  # baseline.py module: other text | "por" -> 'por~'
+  "6ecab2dfe6",  # baseline.py module: other text | "that" -> 'that~'
+  "058fb71f0d",  # baseline.py module: other text | "the" -> 'the~'
+  "c1c5d27e6b",  # baseline.py module: other text | "their" -> 'their~'
+  "cf2f96f8c2",  # baseline.py module: other text | "this" -> 'this~'
+  "b566440216",  # baseline.py module: other text | "to" -> 'to~'
+  "6cb1b074cf",  # baseline.py module: other text | "was" -> 'was~'
+  "56d18d1a1a",  # baseline.py module: other text | "were" -> 'were~'
+  "ff8b811993",  # baseline.py module: other text | "what" -> 'what~'
+  "41185672c0",  # baseline.py module: other text | "which" -> 'which~'
+  "e9143f6804",  # baseline.py module: other text | "with" -> 'with~'
+]
+
+[[accepted]]
+reason = "Baseline IDF smoothing constants, extra-word weighting, and candidate-pool frequency counts only shift rarity weights, which have no fixed rule (ADR 0014)."
+ids = [
+  "2f97ac3220",  # baseline.py _collect_candidates_and_idf.add_rows: always true | key not in seen -> True
+  "9a0f982c42",  # baseline.py _collect_candidates_and_idf.add_rows: delete statement | seen.add(key) -> pass
+  "db19b909ad",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
+  "967f0e4c8e",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "a4ea452302",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "1593af7b78",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "36a58a832d",  # baseline.py _collect_candidates_and_idf: always true | token not in word_idf -> True
+  "9abc8e3dfc",  # baseline.py _collect_candidates_and_idf: arithmetic | + -> -
+  "e5a866d7b3",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
+  "523b443950",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "6b9c82f92b",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
+  "6d7432f0ba",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "8822e41a26",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
+  "8ffe9779d0",  # baseline.py _collect_candidates_and_idf: plus one | 1 -> 2
+  "9f7362702b",  # baseline.py _collect_candidates_and_idf: arithmetic | + -> -
+]
+
+[[accepted]]
+reason = "Same result by another path: later validation, empty overlap, empty candidate list, or already-stripped/parsed values produce the exact same outcome."
+ids = [
+  "f2544f9c15",  # baseline.py parse_question: drop condition 1 | source is None or not company_ids or not dates -> (not company_ids) or (not dates)
+  "e41572eb63",  # baseline.py parse_question: drop condition 2 | source is None or not company_ids or not dates -> (source is None) or (not dates)
+  "109e748f1d",  # baseline.py score_account: always false | not query_words or not account_words -> False
+  "8ab5e49414",  # baseline.py score_account: drop condition 1 | not query_words or not account_words -> (not account_words)
+  "be8890925f",  # baseline.py score_account: drop condition 2 | not query_words or not account_words -> (not query_words)
+  "09c135d4a6",  # baseline.py _collect_candidates_and_idf: always false | total_accounts == 0 -> False
+  "98d4633a1f",  # baseline.py _collect_candidates_and_idf: swap order | [], {} -> {}, []
+  "d542a9f26e",  # baseline.py _collect_candidates_and_idf: swap order | {}, 1.0 -> 1.0, {}
+  "031a999a39",  # baseline.py match_account: always false | not query_words -> False
+  "8fc667c904",  # baseline.py _months_inclusive: always false | not start_iso or not end_iso -> False
+  "d94e7a12fa",  # baseline.py _months_inclusive: drop condition 1 | not start_iso or not end_iso -> (not end_iso)
+  "d53d6f5a69",  # baseline.py _months_inclusive: drop condition 2 | not start_iso or not end_iso -> (not start_iso)
+  "5ad0d8186a",  # baseline.py _find_filing_id: always true | filing_year is not None -> True
+  "1bd9777e8a",  # baseline.py _fetch_all_values: drop condition 2 | not resp["truncated"] or not batch -> (not resp["truncated"])
+  "5a1d08af1d",  # baseline.py _scale_row_value: drop .strip() | row["value"].strip() -> row["value"]
+  "e17098da39",  # baseline.py select_and_scale_value: always false | filing_id is None -> False
+  "c8e580448b",  # baseline.py select_and_scale_value: always false | not filtered -> False
+]
+
+[[accepted]]
+reason = "Same result after cleanup: split('?', 1)[0] matches split('?', 2)[0], _build_quantity_spec strips punctuation again, '~' is not in financial prose, and skipping one space after 'divided by' is stripped."
+ids = [
+  "c1e1027607",  # baseline.py _build_quantity_spec: other text | " ,;?." -> ' ,;?.~'
+  "7245d28f1f",  # baseline.py _extract_target_clause: plus one | 1 -> 2
+  "bb73c9b6ce",  # baseline.py _extract_target_clause: drop .strip() | _TRAILING_QUALIFIER_RE.sub("", body).strip(" ,;?.") -> _TRAILING_QUALIFIER_RE.sub("", body)
+  "117c8a6ff3",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
+  "fbaffa703a",  # baseline.py _extract_target_clause: drop .strip() | main_clause[highest_match.end() :].strip(" ,;?.") -> main_clause[highest_match.end() :]
+  "f036ca8711",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
+  "86242179ad",  # baseline.py _extract_target_clause: drop .strip() | main_clause[what_match.end() :].strip(" ,;?.") -> main_clause[what_match.end() :]
+  "bc61dbf932",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
+  "cf5988d433",  # baseline.py _extract_target_clause: drop .strip() | main_clause.strip(" ,;?.") -> main_clause
+  "dabae096c9",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
+  "fc44841db2",  # baseline.py parse_question: plus one | 1 -> 2
+  "60ef1ab214",  # baseline.py parse_question: drop .strip() | target_clause[:split_idx].strip(" ,") -> target_clause[:split_idx]
+  "09e3f671de",  # baseline.py parse_question: other text | " ," -> ' ,~'
+  "84d0b71021",  # baseline.py parse_question: drop .strip() | target_clause[split_idx + len("divided by") :].strip(" ,") -> target_clause[split_idx + len("divided by") :]
+  "32a0921839",  # baseline.py parse_question: other text | "divided by" -> 'divided by~'
+  "4cf16cbd32",  # baseline.py parse_question: other text | " ," -> ' ,~'
+  "788c2349d4",  # baseline.py parse_question: drop .strip() | den_raw[: minus_match.start()].strip(" ,") -> den_raw[: minus_match.start()]
+  "dc641a7c82",  # baseline.py parse_question: other text | " ," -> ' ,~'
+]
+
+[[accepted]]
+reason = "Only redundant work or set/tie-break order: deduplication key order, extra search_accounts calls, passing offset=0, or tie-break order with no written rule."
+ids = [
+  "ec0ce3bd12",  # baseline.py _account_key: swap order | acct["account"], acct["label"] -> acct["label"], acct["account"]
+  "46b3683031",  # baseline.py _account_key: swap order | acct["label"], acct["version"] -> acct["version"], acct["label"]
+  "747bd49885",  # baseline.py _account_key: swap order | acct["account"], acct["label"] -> acct["label"], acct["account"]
+  "9d314111eb",  # baseline.py _account_key: swap order | acct["label"], acct["statement"] -> acct["statement"], acct["label"]
+  "5a43606bb0",  # baseline.py _account_key: swap order | acct["statement"], acct["scope"] -> acct["scope"], acct["statement"]
+  "4e16020673",  # baseline.py _collect_candidates_and_idf: open slice | i + 1 -> 
+  "33970972c6",  # baseline.py _collect_candidates_and_idf: arithmetic | + -> -
+  "ee79913604",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
+  "9d1db4a4e2",  # baseline.py _collect_candidates_and_idf: always true | len(query_words) >= 3 -> True
+  "f674698970",  # baseline.py _collect_candidates_and_idf: minus one | 3 -> 2
+  "a63ee974bd",  # baseline.py match_account: swap order | match.label, match.statement -> match.statement, match.label
+  "d18c1ce9fd",  # baseline.py match_account: swap order | match.scope, match.version -> match.version, match.scope
+  "8a00e0c12e",  # baseline.py match_account: comparison | < -> <=
+  "5758230516",  # baseline.py _fetch_all_values: always true | offset > 0 -> True
+  "ff0f0c9263",  # baseline.py _fetch_all_values: comparison | > -> >=
+  "47ccb200e4",  # baseline.py _fetch_all_values: plus one | 0 -> 1
+]
+
+[[accepted]]
+reason = "The same for Python: str() on values that are already strings, encoding name normalization, except tuple order, ASCII-only JSON responses, error line numbers, and argparse help/choice order."
+ids = [
+  "28bab86d3d",  # baseline.py _find_filing_id: drop str() | str(chosen["filing_id"]) -> (chosen["filing_id"])
+  "7939eae061",  # baseline.py _find_filing_id: drop str() | str(chosen["filing_id"]) -> (chosen["filing_id"])
+  "e95e7a0a30",  # baseline.py _scale_row_value: drop str() | str(toolbox.call("calculate", {"expression": raw})["result"] -> (toolbox.call("calculate", {"expression": raw})["result"])
+  "d0f8325689",  # baseline.py _scale_row_value: drop str() | str(toolbox.call("calculate", {"expression": f"({raw}) * 100 -> (toolbox.call("calculate", {"expression": f"({raw}) * 1000"}
+  "4b21e6a98d",  # baseline.py _scale_row_value: drop str() | str(toolbox.call("calculate", {"expression": raw})["result"] -> (toolbox.call("calculate", {"expression": raw})["result"])
+  "6c19552bd6",  # baseline.py _evaluate_company: drop str() | str(toolbox.call("calculate", {"expression": expr})["result" -> (toolbox.call("calculate", {"expression": expr})["result"])
+  "d60010d07a",  # baseline.py load_questions: other text | "utf-8" -> 'utf-8~'
+  "0de5f8181d",  # baseline.py load_questions: minus one | 1 -> 0
+  "fe097101fa",  # baseline.py load_questions: plus one | 1 -> 2
+  "3648a7cc69",  # baseline.py load_questions: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "9abc12d4e9",  # baseline.py run_baseline: flip | False -> True
+  "94b3d01c9f",  # baseline.py run_baseline: flip | False -> True
+  "d69b4ed736",  # baseline.py run_baseline: other text | "utf-8" -> 'utf-8~'
+  "63ff4404cf",  # baseline.py main: other text | "utf-8" -> 'utf-8~'
+  "81e3f2a2ce",  # baseline.py main: swap order | "floor", "lexical" -> "lexical", "floor"
+  "26edb4f365",  # baseline.py main: swap order | "dev", "exam" -> "exam", "dev"
+  "3b94c180f9",  # baseline.py main: other text | "Path to DuckDB store." -> 'Path to DuckDB store.~'
+  "0ed49e648e",  # baseline.py main: other text | "Output JSONL file path." -> 'Output JSONL file path.~'
+  "7e8d31099b",  # baseline.py main: other text | "Disable the EN-PT glossary for lexical baseline." -> 'Disable the EN-PT glossary for lexical baseline.~'
+  "7a35e3dfb8",  # baseline.py main: other text | "Confirm running on the exam split." -> 'Confirm running on the exam split.~'
+  "15c2fd5196",  # baseline.py main: swap order | BaselineError, tools.ToolError -> tools.ToolError, BaselineError
+  "7f7409f30f",  # baseline.py main: swap order | tools.ToolError, OSError -> OSError, tools.ToolError
+]
+
+[[accepted]]
+reason = "Python adds the scripts folder to sys.path by itself, and stdout.reconfigure only affects console display."
+ids = [
+  "224856bd21",  # baseline.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
+  "1c8b73ef33",  # baseline.py module: always false | _SCRIPTS_DIR not in sys.path -> False
+  "0bd490f924",  # baseline.py module: always true | _SCRIPTS_DIR not in sys.path -> True
+  "31240b65af",  # baseline.py module: comparison | not in -> in
+  "eb21edb23f",  # baseline.py module: delete statement | sys.path.insert(0, _SCRIPTS_DIR) -> pass
+  "33fa45ecb6",  # baseline.py module: plus one | 0 -> 1
+  "b3d4822c44",  # baseline.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
+  "89fc663a0b",  # baseline.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
+  "b4cd739d18",  # baseline.py main: other text | "reconfigure" -> 'reconfigure~'
+  "d126a3d7b9",  # baseline.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
+]
