@@ -106,6 +106,21 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **Por qué no detiene:** ninguno de los dos archivos trae encargos, preguntas ni respuestas. Decidir antes de escribir las de
   examen si se acepta o se corren desde una carpeta que no los cargue.
 
+### P27. Cambios en `words` y `steps` que ninguna prueba nota
+- **Dónde:** `scripts/check_questions_v2.py`. El revisor hizo 16 cambios contra la tarea 21 y las pruebas no notaron 11.
+- **Los que más pesan:** no mirar los términos contables en una pregunta `described` con dos cifras, no revisar `words` en las
+  preguntas `count`, y no revisarlo en el bloque `R`.
+- **Los otros:** la "s" en mitad del nombre, "es" al final, letras con tilde, números o `#` como separadores, `-`, `$` o `:` antes de
+  un paso numerado, y que `reading` exija una métrica de la tabla.
+- **Por qué no detiene:** el código de hoy hace lo correcto en los 11. Falta la prueba que lo cuide si alguien lo cambia.
+
+### P28. Formas que `words` y `steps` no distinguen
+- **Pasan:** `R.O.A.` en `other_name` y en `described`, `return on total assets` y `total asset figure` en `other_name`, y
+  `equities` en `described`.
+- **Se marcan sin ser pasos:** una frase que termina en un número de una cifra, como `June 5. Then` o `$5. Then`.
+- **Por qué no detiene:** siguen la letra de la tarea 21 y ninguna cambia una respuesta. Las primeras harían menos exacto el
+  reparto en tres grupos, y se ven al leer las preguntas.
+
 ## Antes de la primera corrida con un modelo real
 
 ### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
