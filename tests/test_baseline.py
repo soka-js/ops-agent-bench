@@ -231,11 +231,31 @@ def test_parse_question_direct_instant_annual_and_fallback() -> None:
     assert parsed_ann.quantities[0].target_date == "2025-12-31"
     assert parsed_ann.quantities[0].phrase == "net cash from operating activities"
 
-    # Fallback without "defined as", "highest", or "what was its"
-    q_fallback = "Total assets at 2025-12-31? ACME (CIK 1001)."
+    # Fallback without "defined as", "highest", or "what was its" (including trailing comma)
+    q_fallback = "Total assets at 2025-12-31, ? ACME (CIK 1001)."
     parsed_fb = baseline.parse_question(q_fallback)
     assert parsed_fb is not None
     assert parsed_fb.quantities[0].phrase == "Total assets"
+
+    # Comma before 'divided by' and trailing punctuation in clauses must still strip date clauses
+    q_comma_div = (
+        "According to the 10-K filing of ACME (CIK 1001), what was its growth for the fiscal "
+        "year ended 2025-12-31, defined as total assets at year end, divided by total assets "
+        "one year earlier, ?"
+    )
+    parsed_cd = baseline.parse_question(q_comma_div)
+    assert parsed_cd is not None
+    assert parsed_cd.quantities[0].phrase == "total assets"
+    assert parsed_cd.quantities[1].phrase == "total assets"
+
+    q_trail_what = "What were its total assets at 2025-12-31. ? (CIK 1001)"
+    assert baseline.parse_question(q_trail_what).quantities[0].phrase == "total assets"
+
+    q_trail_high = "Which had the highest total assets at 2025-12-31. ? A (CIK 101); B (CIK 102)."
+    assert baseline.parse_question(q_trail_high).quantities[0].phrase == "total assets"
+
+    q_trail_def = "What was its metric at 2025-12-31, defined as total assets at year end. ? (CIK 1001)"
+    assert baseline.parse_question(q_trail_def).quantities[0].phrase == "total assets"
 
 
 def test_parse_question_ratio_growth_leap_year_and_case_insensitivity() -> None:
@@ -412,8 +432,8 @@ def test_match_account_sec_cvm_duration_scope_pagination_and_ties() -> None:
                 {"account": "AlphaCash", "label": "Cash", "version": "us-gaap/2025"},
             ],
             ("sec", "1003"): [
-                {"account": "Cash", "label": "Cash Z", "version": "us-gaap/2025"},
-                {"account": "Cash", "label": "Cash A", "version": "us-gaap/2025"},
+                {"account": "Cash", "label": "Cash Zebra", "version": "us-gaap/2025"},
+                {"account": "Cash", "label": "Cash Beta", "version": "us-gaap/2025"},
             ],
             ("sec", "1004"): [
                 {"account": "Cash", "label": "Cash", "version": "us-gaap/2025"},
@@ -424,18 +444,33 @@ def test_match_account_sec_cvm_duration_scope_pagination_and_ties() -> None:
                 {"account": "ZZCash", "label": "Cash", "version": "us-gaap/2025"},
             ],
             ("sec", "1007"): [
-                {"account": "AccB", "label": "Cash A", "version": "us-gaap/2025"},
-                {"account": "AccA", "label": "Cash Z", "version": "us-gaap/2025"},
+                {"account": "ZetaAcc", "label": "Cash Beta", "version": "us-gaap/2025"},
+                {"account": "AlphaAcc", "label": "Cash Zebra", "version": "us-gaap/2025"},
             ],
         }
     )
     assert baseline.match_account(tb_tie, "sec", "1002", "cash", True, True).account == "AlphaCash"
-    assert baseline.match_account(tb_tie, "sec", "1003", "cash", True, True).label == "Cash A"
+    m_1003 = baseline.match_account(tb_tie, "sec", "1003", "cash", True, True, threshold=0.2)
+    assert m_1003 is not None and m_1003.label == "Cash Beta"
+    # Verify 1003 candidates genuinely tied in similarity score
+    _, idf_1003, def_1003 = baseline._collect_candidates_and_idf(tb_tie, "sec", "1003", ("cash",))
+    assert math.isclose(
+        baseline.score_account(("cash",), baseline.tokenize_words("Cash Cash Zebra"), idf_1003, def_1003),
+        baseline.score_account(("cash",), baseline.tokenize_words("Cash Cash Beta"), idf_1003, def_1003),
+        rel_tol=1e-12,
+    )
     assert baseline.match_account(tb_tie, "sec", "1004", "cash", True, True).version == "us-gaap/2024"
     # Higher score beats alphabetically earlier account when both exceed threshold
     assert baseline.match_account(tb_tie, "sec", "1006", "cash", True, True, threshold=0.2).account == "ZZCash"
-    # Account tie-breaker precedes label tie-breaker when scores are equal
-    assert baseline.match_account(tb_tie, "sec", "1007", "cash", True, True, threshold=0.2).account == "AccA"
+    # Account tie-breaker precedes label tie-breaker when scores are genuinely equal
+    m_1007 = baseline.match_account(tb_tie, "sec", "1007", "cash", True, True, threshold=0.2)
+    assert m_1007 is not None and m_1007.account == "AlphaAcc"
+    _, idf_1007, def_1007 = baseline._collect_candidates_and_idf(tb_tie, "sec", "1007", ("cash",))
+    assert math.isclose(
+        baseline.score_account(("cash",), baseline.tokenize_words("ZetaAcc Cash Beta"), idf_1007, def_1007),
+        baseline.score_account(("cash",), baseline.tokenize_words("AlphaAcc Cash Zebra"), idf_1007, def_1007),
+        rel_tol=1e-12,
+    )
 
     # Rarity weights (IDF): rarer query word beats commoner query word, and common extra word hurts less than rare extra word
     tb_idf = FakeToolbox(
@@ -590,8 +625,8 @@ def test_match_account_sec_cvm_duration_scope_pagination_and_ties() -> None:
                 {"account": "1", "label": "Ativo Total", "statement": "BPA", "scope": "con"},
             ],
             ("cvm", "22.222.222/0001-22"): [
-                {"account": "1", "label": "Ativo Z", "statement": "BPA", "scope": "con"},
-                {"account": "1", "label": "Ativo A", "statement": "BPP", "scope": "con"},
+                {"account": "1", "label": "Ativo Zebra", "statement": "BPA", "scope": "con"},
+                {"account": "1", "label": "Ativo Beta", "statement": "BPP", "scope": "con"},
             ],
             ("cvm", "33.333.333/0001-33"): [
                 {"account": "1", "label": "Ativo Total", "statement": "BPP", "scope": "con"},
@@ -602,7 +637,13 @@ def test_match_account_sec_cvm_duration_scope_pagination_and_ties() -> None:
     m_sc = baseline.match_account(tb_scope, "cvm", "11.111.111/0001-11", "total assets", False, True)
     assert m_sc is not None and m_sc.scope == "con"
     m_lbl = baseline.match_account(tb_scope, "cvm", "22.222.222/0001-22", "total assets", True, True, threshold=0.2)
-    assert m_lbl is not None and m_lbl.label == "Ativo A"
+    assert m_lbl is not None and m_lbl.label == "Ativo Beta"
+    _, idf_cvm22, def_cvm22 = baseline._collect_candidates_and_idf(tb_scope, "cvm", "22.222.222/0001-22", ("ativo",))
+    assert math.isclose(
+        baseline.score_account(("ativo",), baseline.tokenize_words("Ativo Zebra"), idf_cvm22, def_cvm22),
+        baseline.score_account(("ativo",), baseline.tokenize_words("Ativo Beta"), idf_cvm22, def_cvm22),
+        rel_tol=1e-12,
+    )
     m_stmt = baseline.match_account(tb_scope, "cvm", "33.333.333/0001-33", "total assets", False, True)
     assert m_stmt is not None and m_stmt.statement == "BPA"
 
@@ -621,7 +662,10 @@ def test_match_account_sec_cvm_duration_scope_pagination_and_ties() -> None:
 def test_months_inclusive_and_find_filing_id_edge_cases() -> None:
     assert baseline._months_inclusive("", "2025-12-31") is None
     assert baseline._months_inclusive("2025-01-01", "") is None
-    assert baseline._months_inclusive("bad", "2025-12-31") is None
+    with pytest.raises(baseline.BaselineError, match="2025-13-99"):
+        baseline._months_inclusive("2025-13-99", "2025-12-31")
+    with pytest.raises(baseline.BaselineError, match="2025-99-99"):
+        baseline._months_inclusive("2025-01-01", "2025-99-99")
     assert baseline._months_inclusive("2025-01-01", "2025-12-31") == 12
     assert baseline._months_inclusive("2024-04-01", "2025-03-31") == 12
     assert baseline._months_inclusive("2025-02-01", "2025-12-31") == 11
@@ -688,11 +732,12 @@ def test_months_inclusive_and_find_filing_id_edge_cases() -> None:
             ],
         }
     )
-    assert baseline._find_filing_id(tb, "sec", "missing", None) is None
+    with pytest.raises(baseline.BaselineError, match="missing"):
+        baseline._find_filing_id(tb, "sec", "missing", None)
     assert baseline._find_filing_id(tb, "sec", "1002", None) is None
     assert baseline._find_filing_id(tb, "sec", "1001", None) == "f-2025-b"
     assert baseline._find_filing_id(tb, "sec", "1001", "2024") == "f-2024"
-    assert baseline._find_filing_id(tb, "sec", "1001", "2020") == "f-2025-b"
+    assert baseline._find_filing_id(tb, "sec", "1001", "2020") is None
 
     assert baseline._find_filing_id(tb, "cvm", "22.222.222/0001-22", "2025") is None
     assert baseline._find_filing_id(tb, "cvm", "22.222.222/0001-22", None) is None
@@ -801,9 +846,12 @@ def test_select_and_scale_cvm_filters_scale_duration_and_conflicts() -> None:
     res_uni = baseline.select_and_scale_value(tb, "cvm", cid, match_assets, "2024-12-31", "instant", "2025")
     assert res_uni is not None and res_uni.value == "880000"
 
-    assert baseline.select_and_scale_value(tb, "cvm", cid, match_assets, "2023-12-31", "instant", "2025") is None
+    # Unknown scale raises BaselineError naming the scale; missing company raises BaselineError
+    with pytest.raises(baseline.BaselineError, match="BILHAO"):
+        baseline.select_and_scale_value(tb, "cvm", cid, match_assets, "2023-12-31", "instant", "2025")
     assert baseline.select_and_scale_value(tb, "cvm", cid, match_assets, "2022-12-31", "instant", "2025") is None
-    assert baseline.select_and_scale_value(tb, "cvm", "unknown", match_assets, "2025-12-31", "instant", "2025") is None
+    with pytest.raises(baseline.BaselineError, match="unknown"):
+        baseline.select_and_scale_value(tb, "cvm", "unknown", match_assets, "2025-12-31", "instant", "2025")
 
     # Annual 12-month accepted, 11-month and 13-month rejected
     match_ni = baseline.AccountMatch("3.11", "Lucro", 0.9, "DRE", "con", "")
@@ -996,6 +1044,29 @@ def test_answer_lexical_ratio_growth_and_guards() -> None:
     tb._values[("sec", "1001", "LiabilitiesCurrent")][0]["value"] = "-5"
     assert baseline.answer_lexical(tb, q_ratio) == baseline.answer_floor()
 
+    # Company missing from store raises BaselineError naming the identifier
+    with pytest.raises(baseline.BaselineError, match="99999999"):
+        baseline.answer_lexical(
+            tb, "What were total assets of GHOST (CIK 99999999) at 2025-12-31?"
+        )
+
+    # Company in store with no 10-K filing still returns no_answer
+    tb._companies["1009"] = [
+        {
+            "source": "sec",
+            "company_id": "1009",
+            "name": "NO10K",
+            "filings": [
+                {"filing_id": "fq", "form": "10-Q", "fiscal_year": "2025", "period": "2025-09-30", "filed": "2025-11-01"}
+            ],
+        }
+    ]
+    tb._accounts[("sec", "1009")] = [{"account": "Assets", "label": "Assets", "version": "us-gaap/2025"}]
+    assert (
+        baseline.answer_lexical(tb, "What were total assets of NO10K (CIK 1009) at 2025-12-31?")
+        == baseline.answer_floor()
+    )
+
     # Unparseable, missing account, missing row, or wrong company count -> no_answer
     assert baseline.answer_lexical(tb, "No ids or dates") == baseline.answer_floor()
     assert (
@@ -1125,9 +1196,24 @@ def test_answer_lexical_comparison_winner_tie_missing_and_single_company() -> No
     tb._values[("sec", "102", "Assets")][0]["value"] = "500"
     assert baseline.answer_lexical(tb, q) == baseline.answer_floor()
 
-    # Missing company -> no_answer
-    q_miss = "Which had the highest total assets at 2025-12-31? A (CIK 101); C (CIK 999)."
-    assert baseline.answer_lexical(tb, q_miss) == baseline.answer_floor()
+    # Missing company in store -> BaselineError naming the identifier (even if first company lacks account)
+    q_miss_store = "Which had the highest total assets at 2025-12-31? A (CIK 101); C (CIK 999)."
+    with pytest.raises(baseline.BaselineError, match="999"):
+        baseline.answer_lexical(tb, q_miss_store)
+
+    # Company present in store but missing account -> no_answer
+    tb._companies["103"] = [
+        {
+            "source": "sec",
+            "company_id": "103",
+            "name": "C",
+            "filings": [
+                {"filing_id": "fc", "form": "10-K", "fiscal_year": "2025", "period": "2025-12-31", "filed": "2026-02-20"}
+            ],
+        }
+    ]
+    q_miss_acct = "Which had the highest total assets at 2025-12-31? A (CIK 101); C (CIK 103)."
+    assert baseline.answer_lexical(tb, q_miss_acct) == baseline.answer_floor()
 
 
 # ------------------------------------------------------------------ load_questions validation
@@ -1206,125 +1292,301 @@ def test_run_baseline_validation_and_end_to_end_lexical_and_floor(
     db_path = tmp_path / "store.duckdb"
     _build_tiny_store(db_path)
 
+    # Track ALL file opens (builtins.open, io.open, Path.read_text, Path.open, etc.) via audit hook
     opened: list[str] = []
-    real_open = builtins.open
+    audit_active = True
 
-    def tracking_open(file: Any, *args: Any, **kwargs: Any) -> Any:
-        opened.append(str(file))
-        if "answers.jsonl" in str(file) or "inputs" in Path(str(file)).parts:
-            raise AssertionError(f"forbidden file opened: {file}")
-        return real_open(file, *args, **kwargs)
+    def audit_hook(event: str, args: tuple[Any, ...]) -> None:
+        if not audit_active or event != "open":
+            return
+        path_arg = args[0]
+        if isinstance(path_arg, (str, Path)):
+            path_str = str(path_arg)
+            opened.append(path_str)
+            if "answers.jsonl" in path_str or "inputs" in Path(path_str).parts:
+                raise AssertionError(f"forbidden file opened: {path_str}")
 
-    monkeypatch.setattr(builtins, "open", tracking_open)
+    sys.addaudithook(audit_hook)
+    try:
+        # Prove the audit hook catches Path.read_text on forbidden files
+        with pytest.raises(AssertionError, match="forbidden file opened"):
+            (dev_dir / "answers.jsonl").read_text(encoding="utf-8")
+        opened.clear()
 
-    # Direct validation errors (including invalid split even when its folder exists)
-    bad_dir = tmp_path / "benchmark" / "v1" / "bad"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "questions.jsonl").write_text(
-        json.dumps({"id": "b1", "question": "Total assets of X (CIK 1) at 2025-12-31?"}) + "\n",
+        # Direct validation errors (including invalid split even when its folder exists)
+        bad_dir = tmp_path / "benchmark" / "v1" / "bad"
+        bad_dir.mkdir(parents=True)
+        (bad_dir / "questions.jsonl").write_text(
+            json.dumps({"id": "b1", "question": "Total assets of X (CIK 1) at 2025-12-31?"}) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        with pytest.raises(baseline.BaselineError):
+            baseline.run_baseline(tmp_path, "bad", "dev", db_path, tmp_path / "x.jsonl", False, False)
+        with pytest.raises(baseline.BaselineError):
+            baseline.run_baseline(tmp_path, "floor", "bad", db_path, tmp_path / "x.jsonl", False, False)
+        with pytest.raises(baseline.BaselineError):
+            baseline.run_baseline(tmp_path, "lexical", "dev", tmp_path / "missing.duckdb", tmp_path / "x.jsonl", False, False)
+
+        # exam without --confirm-exam refused; with --confirm-exam allowed on synthetic tmp_path
+        rc_exam = baseline.main(
+            ["--system", "floor", "--split", "exam", "--store", str(db_path), "--out", str(tmp_path / "ex.jsonl")],
+            root=tmp_path,
+        )
+        assert rc_exam == 1
+        assert "ERROR:" in capsys.readouterr().err
+        assert not (tmp_path / "ex.jsonl").exists()
+
+        rc_exam_ok = baseline.main(
+            ["--system", "floor", "--split", "exam", "--confirm-exam", "--store", str(db_path), "--out", str(tmp_path / "ex_ok.jsonl")],
+            root=tmp_path,
+        )
+        assert rc_exam_ok == 0
+        assert "Wrote 1 responses" in capsys.readouterr().out
+
+        # floor with --no-glossary refused
+        rc_ng = baseline.main(
+            ["--system", "floor", "--no-glossary", "--split", "dev", "--store", str(db_path), "--out", str(tmp_path / "ng.jsonl")],
+            root=tmp_path,
+        )
+        assert rc_ng == 1
+        capsys.readouterr()
+
+        # floor succeeds without opening store, creates multi-level nested parent directory, preserves UTF-8
+        out_floor = tmp_path / "nested" / "sub" / "floor.jsonl"
+        rc_floor = baseline.main(
+            ["--system", "floor", "--split", "dev", "--store", str(tmp_path / "nonexistent.duckdb"), "--out", str(out_floor)],
+            root=tmp_path,
+        )
+        assert rc_floor == 0
+        assert "Wrote 2 responses" in capsys.readouterr().out
+        raw_floor = out_floor.read_text(encoding="utf-8")
+        assert "q1-ç" in raw_floor
+        floor_lines = [json.loads(line) for line in raw_floor.splitlines()]
+        assert [r["id"] for r in floor_lines] == ["q1-ç", "q2"]
+        assert all(grade.parse_response(r["response"]).status == "no_answer" for r in floor_lines)
+
+        # existing --out refused early with BaselineError (even before reading questions.jsonl)
+        with pytest.raises(baseline.BaselineError, match="already exists"):
+            baseline.run_baseline(tmp_path / "empty_root", "floor", "dev", db_path, out_floor, False, False)
+        with pytest.raises(baseline.BaselineError, match="already exists"):
+            baseline.run_baseline(tmp_path, "lexical", "dev", db_path, out_floor, False, False)
+        assert (
+            baseline.main(
+                ["--system", "floor", "--split", "dev", "--store", str(db_path), "--out", str(out_floor)],
+                root=tmp_path,
+            )
+            == 1
+        )
+        capsys.readouterr()
+
+        # lexical with glossary answers BOTH SEC and CVM
+        out_lex1 = tmp_path / "lex1.jsonl"
+        out_lex2 = tmp_path / "lex2.jsonl"
+        assert (
+            baseline.main(
+                ["--system", "lexical", "--split", "dev", "--store", str(db_path), "--out", str(out_lex1)],
+                root=tmp_path,
+            )
+            == 0
+        )
+        assert (
+            baseline.main(
+                ["--system", "lexical", "--split", "dev", "--store", str(db_path), "--out", str(out_lex2)],
+                root=tmp_path,
+            )
+            == 0
+        )
+        assert out_lex1.read_bytes() == out_lex2.read_bytes()
+        assert "q1-ç" in out_lex1.read_text(encoding="utf-8")
+        lex_rows = {
+            json.loads(line)["id"]: grade.parse_response(json.loads(line)["response"])
+            for line in out_lex1.read_text(encoding="utf-8").splitlines()
+        }
+        assert lex_rows["q1-ç"].status == "answered" and lex_rows["q1-ç"].value == "5000"
+        assert lex_rows["q2"].status == "answered" and lex_rows["q2"].value == "250000"
+
+        # lexical --no-glossary answers SEC (q1-ç) and gives no_answer on Portuguese CVM (q2)
+        out_lex_ng = tmp_path / "lex_ng.jsonl"
+        assert (
+            baseline.main(
+                ["--system", "lexical", "--no-glossary", "--split", "dev", "--store", str(db_path), "--out", str(out_lex_ng)],
+                root=tmp_path,
+            )
+            == 0
+        )
+        ng_rows = {
+            json.loads(line)["id"]: grade.parse_response(json.loads(line)["response"])
+            for line in out_lex_ng.read_text(encoding="utf-8").splitlines()
+        }
+        assert ng_rows["q1-ç"].status == "answered" and ng_rows["q1-ç"].value == "5000"
+        assert ng_rows["q2"].status == "no_answer"
+
+        assert any("questions.jsonl" in p for p in opened)
+        assert not any("answers.jsonl" in p or "facts.csv" in p for p in opened)
+    finally:
+        audit_active = False
+
+
+def test_write_failure_and_mid_run_collision_leave_no_partial_or_temp_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dev_dir = tmp_path / "benchmark" / "v1" / "dev"
+    dev_dir.mkdir(parents=True)
+    questions = [
+        {"id": f"q{i:02d}", "question": f"Total assets of X (CIK {i}) at 2025-12-31?"}
+        for i in range(1, 21)
+    ]
+    (dev_dir / "questions.jsonl").write_text(
+        "".join(json.dumps(q) + "\n" for q in questions),
         encoding="utf-8",
         newline="\n",
     )
-    with pytest.raises(baseline.BaselineError):
-        baseline.run_baseline(tmp_path, "bad", "dev", db_path, tmp_path / "x.jsonl", False, False)
-    with pytest.raises(baseline.BaselineError):
-        baseline.run_baseline(tmp_path, "floor", "bad", db_path, tmp_path / "x.jsonl", False, False)
-    with pytest.raises(baseline.BaselineError):
-        baseline.run_baseline(tmp_path, "lexical", "dev", tmp_path / "missing.duckdb", tmp_path / "x.jsonl", False, False)
 
-    # exam without --confirm-exam refused; with --confirm-exam allowed on synthetic tmp_path
-    rc_exam = baseline.main(
-        ["--system", "floor", "--split", "exam", "--store", str(db_path), "--out", str(tmp_path / "ex.jsonl")],
+    # 1) Partial write raising OSError(28): rc=1 and ZERO files left (neither --out nor temp)
+    out_dir = tmp_path / "out_fail"
+    out_path = out_dir / "floor.jsonl"
+    real_open = builtins.open
+
+    class PartialFailWriter:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> PartialFailWriter:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            self._inner.close()
+
+        def write(self, data: str) -> int:
+            self._inner.write(data[: len(data) // 3])
+            self._inner.flush()
+            raise OSError(28, "No space left on device")
+
+    def failing_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        handle = real_open(file, mode, *args, **kwargs)
+        if any(m in mode for m in ("w", "x")) and Path(file).parent == out_dir:
+            return PartialFailWriter(handle)
+        return handle
+
+    monkeypatch.setattr(builtins, "open", failing_open)
+    rc = baseline.main(
+        ["--system", "floor", "--split", "dev", "--store", str(tmp_path / "unused.duckdb"), "--out", str(out_path)],
         root=tmp_path,
     )
-    assert rc_exam == 1
-    assert "ERROR:" in capsys.readouterr().err
-    assert not (tmp_path / "ex.jsonl").exists()
+    assert rc == 1
+    assert "No space left on device" in capsys.readouterr().err
+    assert not out_path.exists()
+    assert list(out_dir.iterdir()) == []
+    monkeypatch.undo()
 
-    rc_exam_ok = baseline.main(
-        ["--system", "floor", "--split", "exam", "--confirm-exam", "--store", str(db_path), "--out", str(tmp_path / "ex_ok.jsonl")],
+    # 2) Pre-existing --out appearing during the run: never overwritten, no temp files left
+    race_dir = tmp_path / "out_race"
+    race_out = race_dir / "floor.jsonl"
+    orig_answer_floor = baseline.answer_floor
+
+    def racing_answer_floor() -> dict[str, Any]:
+        if not race_out.exists():
+            race_dir.mkdir(parents=True, exist_ok=True)
+            race_out.write_text("KEEP_ME\n", encoding="utf-8", newline="\n")
+        return orig_answer_floor()
+
+    monkeypatch.setattr(baseline, "answer_floor", racing_answer_floor)
+    rc_race = baseline.main(
+        ["--system", "floor", "--split", "dev", "--store", str(tmp_path / "unused.duckdb"), "--out", str(race_out)],
         root=tmp_path,
     )
-    assert rc_exam_ok == 0
-    assert "Wrote 1 responses" in capsys.readouterr().out
+    assert rc_race == 1
+    assert "already exists" in capsys.readouterr().err
+    assert race_out.read_text(encoding="utf-8") == "KEEP_ME\n"
+    assert list(race_dir.iterdir()) == [race_out]
 
-    # floor with --no-glossary refused
-    rc_ng = baseline.main(
-        ["--system", "floor", "--no-glossary", "--split", "dev", "--store", str(db_path), "--out", str(tmp_path / "ng.jsonl")],
+
+def test_corrupted_scale_date_or_missing_company_aborts_run_without_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dev_dir = tmp_path / "benchmark" / "v1" / "dev"
+    dev_dir.mkdir(parents=True)
+
+    # 1) Unknown CVM scale 'MILHAO' stops run with rc=1 and no --out
+    db_scale = tmp_path / "bad_scale.duckdb"
+    _build_tiny_store(db_scale)
+    con = duckdb.connect(str(db_scale))
+    con.execute("UPDATE cvm_line SET ESCALA_MOEDA = 'MILHAO'")
+    con.close()
+    (dev_dir / "questions.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q_scale",
+                "question": "According to the consolidated 2025 annual statements (DFP) of BETA S.A. (CNPJ 11.111.111/0001-11), what were its total current assets at 2025-12-31?",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    out_scale = tmp_path / "out_scale.jsonl"
+    rc_scale = baseline.main(
+        ["--system", "lexical", "--split", "dev", "--store", str(db_scale), "--out", str(out_scale)],
         root=tmp_path,
     )
-    assert rc_ng == 1
-    capsys.readouterr()
+    assert rc_scale == 1
+    assert "MILHAO" in capsys.readouterr().err
+    assert not out_scale.exists()
 
-    # floor succeeds without opening store, creates multi-level nested parent directory, preserves UTF-8
-    out_floor = tmp_path / "nested" / "sub" / "floor.jsonl"
-    rc_floor = baseline.main(
-        ["--system", "floor", "--split", "dev", "--store", str(tmp_path / "nonexistent.duckdb"), "--out", str(out_floor)],
+    # 2) Invalid period_start '2025-13-99' stops run with rc=1 and no --out
+    db_date = tmp_path / "bad_date.duckdb"
+    _build_tiny_store(db_date)
+    con = duckdb.connect(str(db_date))
+    con.execute(
+        """
+        INSERT INTO cvm_line VALUES
+        ('cvm-dfp-2025','DRE','con','11.111.111/0001-11','2025-12-31','1',
+         'BETA S.A.','0001','DF con - DRE','REAL','MIL','ÚLTIMO',
+         '2025-13-99','2025-12-31','3.11','Lucro Consolidado','100.0000','S')
+        """
+    )
+    con.close()
+    (dev_dir / "questions.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q_date",
+                "question": "According to the consolidated 2025 annual statements (DFP) of BETA S.A. (CNPJ 11.111.111/0001-11), what was its consolidated income for the fiscal year ended 2025-12-31?",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    out_date = tmp_path / "out_date.jsonl"
+    rc_date = baseline.main(
+        ["--system", "lexical", "--split", "dev", "--store", str(db_date), "--out", str(out_date)],
         root=tmp_path,
     )
-    assert rc_floor == 0
-    assert "Wrote 2 responses" in capsys.readouterr().out
-    raw_floor = out_floor.read_text(encoding="utf-8")
-    assert "q1-ç" in raw_floor
-    floor_lines = [json.loads(line) for line in raw_floor.splitlines()]
-    assert [r["id"] for r in floor_lines] == ["q1-ç", "q2"]
-    assert all(grade.parse_response(r["response"]).status == "no_answer" for r in floor_lines)
+    assert rc_date == 1
+    assert "2025-13-99" in capsys.readouterr().err
+    assert not out_date.exists()
 
-    # existing --out refused with BaselineError (not FileExistsError)
-    with pytest.raises(baseline.BaselineError):
-        baseline.run_baseline(tmp_path, "lexical", "dev", db_path, out_floor, False, False)
-    assert (
-        baseline.main(
-            ["--system", "floor", "--split", "dev", "--store", str(db_path), "--out", str(out_floor)],
-            root=tmp_path,
+    # 3) Company absent from store stops run with rc=1 and no --out
+    (dev_dir / "questions.jsonl").write_text(
+        json.dumps(
+            {
+                "id": "q_missing_co",
+                "question": "According to the 10-K filing of GHOST (CIK 99999999), what were its total assets at 2025-12-31?",
+            }
         )
-        == 1
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    capsys.readouterr()
-
-    # lexical with glossary answers BOTH SEC and CVM
-    out_lex1 = tmp_path / "lex1.jsonl"
-    out_lex2 = tmp_path / "lex2.jsonl"
-    assert (
-        baseline.main(
-            ["--system", "lexical", "--split", "dev", "--store", str(db_path), "--out", str(out_lex1)],
-            root=tmp_path,
-        )
-        == 0
+    out_missing = tmp_path / "out_missing.jsonl"
+    rc_missing = baseline.main(
+        ["--system", "lexical", "--split", "dev", "--store", str(db_date), "--out", str(out_missing)],
+        root=tmp_path,
     )
-    assert (
-        baseline.main(
-            ["--system", "lexical", "--split", "dev", "--store", str(db_path), "--out", str(out_lex2)],
-            root=tmp_path,
-        )
-        == 0
-    )
-    assert out_lex1.read_bytes() == out_lex2.read_bytes()
-    assert "q1-ç" in out_lex1.read_text(encoding="utf-8")
-    lex_rows = {
-        json.loads(line)["id"]: grade.parse_response(json.loads(line)["response"])
-        for line in out_lex1.read_text(encoding="utf-8").splitlines()
-    }
-    assert lex_rows["q1-ç"].status == "answered" and lex_rows["q1-ç"].value == "5000"
-    assert lex_rows["q2"].status == "answered" and lex_rows["q2"].value == "250000"
-
-    # lexical --no-glossary answers SEC (q1-ç) and gives no_answer on Portuguese CVM (q2)
-    out_lex_ng = tmp_path / "lex_ng.jsonl"
-    assert (
-        baseline.main(
-            ["--system", "lexical", "--no-glossary", "--split", "dev", "--store", str(db_path), "--out", str(out_lex_ng)],
-            root=tmp_path,
-        )
-        == 0
-    )
-    ng_rows = {
-        json.loads(line)["id"]: grade.parse_response(json.loads(line)["response"])
-        for line in out_lex_ng.read_text(encoding="utf-8").splitlines()
-    }
-    assert ng_rows["q1-ç"].status == "answered" and ng_rows["q1-ç"].value == "5000"
-    assert ng_rows["q2"].status == "no_answer"
-
-    assert not any("answers.jsonl" in p or "facts.csv" in p for p in opened)
+    assert rc_missing == 1
+    assert "99999999" in capsys.readouterr().err
+    assert not out_missing.exists()
 
 
 @pytest.mark.parametrize("omitted", ["--system", "--split", "--store", "--out"])

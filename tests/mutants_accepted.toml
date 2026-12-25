@@ -372,10 +372,6 @@ ids = [
   "98d4633a1f",  # baseline.py _collect_candidates_and_idf: swap order | [], {} -> {}, []
   "d542a9f26e",  # baseline.py _collect_candidates_and_idf: swap order | {}, 1.0 -> 1.0, {}
   "031a999a39",  # baseline.py match_account: always false | not query_words -> False
-  "8fc667c904",  # baseline.py _months_inclusive: always false | not start_iso or not end_iso -> False
-  "d94e7a12fa",  # baseline.py _months_inclusive: drop condition 1 | not start_iso or not end_iso -> (not end_iso)
-  "d53d6f5a69",  # baseline.py _months_inclusive: drop condition 2 | not start_iso or not end_iso -> (not start_iso)
-  "5ad0d8186a",  # baseline.py _find_filing_id: always true | filing_year is not None -> True
   "1bd9777e8a",  # baseline.py _fetch_all_values: drop condition 2 | not resp["truncated"] or not batch -> (not resp["truncated"])
   "5a1d08af1d",  # baseline.py _scale_row_value: drop .strip() | row["value"].strip() -> row["value"]
   "e17098da39",  # baseline.py select_and_scale_value: always false | filing_id is None -> False
@@ -383,20 +379,15 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Same result after cleanup: split('?', 1)[0] matches split('?', 2)[0], _build_quantity_spec strips punctuation again, '~' is not in financial prose, and skipping one space after 'divided by' is stripped."
+reason = "Same result after cleanup: split('?', 1)[0] matches split('?', 2)[0], '~' is not in financial prose, skipping one space after 'divided by' is stripped, and stripping denominator edges after _extract_target_clause and before _build_quantity_spec leaves the same text."
 ids = [
   "c1e1027607",  # baseline.py _build_quantity_spec: other text | " ,;?." -> ' ,;?.~'
   "7245d28f1f",  # baseline.py _extract_target_clause: plus one | 1 -> 2
-  "bb73c9b6ce",  # baseline.py _extract_target_clause: drop .strip() | _TRAILING_QUALIFIER_RE.sub("", body).strip(" ,;?.") -> _TRAILING_QUALIFIER_RE.sub("", body)
   "117c8a6ff3",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
-  "fbaffa703a",  # baseline.py _extract_target_clause: drop .strip() | main_clause[highest_match.end() :].strip(" ,;?.") -> main_clause[highest_match.end() :]
   "f036ca8711",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
-  "86242179ad",  # baseline.py _extract_target_clause: drop .strip() | main_clause[what_match.end() :].strip(" ,;?.") -> main_clause[what_match.end() :]
   "bc61dbf932",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
-  "cf5988d433",  # baseline.py _extract_target_clause: drop .strip() | main_clause.strip(" ,;?.") -> main_clause
   "dabae096c9",  # baseline.py _extract_target_clause: other text | " ,;?." -> ' ,;?.~'
   "fc44841db2",  # baseline.py parse_question: plus one | 1 -> 2
-  "60ef1ab214",  # baseline.py parse_question: drop .strip() | target_clause[:split_idx].strip(" ,") -> target_clause[:split_idx]
   "09e3f671de",  # baseline.py parse_question: other text | " ," -> ' ,~'
   "84d0b71021",  # baseline.py parse_question: drop .strip() | target_clause[split_idx + len("divided by") :].strip(" ,") -> target_clause[split_idx + len("divided by") :]
   "32a0921839",  # baseline.py parse_question: other text | "divided by" -> 'divided by~'
@@ -418,7 +409,6 @@ ids = [
   "ee79913604",  # baseline.py _collect_candidates_and_idf: minus one | 1 -> 0
   "9d1db4a4e2",  # baseline.py _collect_candidates_and_idf: always true | len(query_words) >= 3 -> True
   "f674698970",  # baseline.py _collect_candidates_and_idf: minus one | 3 -> 2
-  "a63ee974bd",  # baseline.py match_account: swap order | match.label, match.statement -> match.statement, match.label
   "d18c1ce9fd",  # baseline.py match_account: swap order | match.scope, match.version -> match.version, match.scope
   "8a00e0c12e",  # baseline.py match_account: comparison | < -> <=
   "5758230516",  # baseline.py _fetch_all_values: always true | offset > 0 -> True
@@ -427,7 +417,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "The same for Python: str() on values that are already strings, encoding name normalization, except tuple order, ASCII-only JSON responses, error line numbers, and argparse help/choice order."
+reason = "The same for Python: str() on values that are already strings, encoding name normalization, temporary file prefix, except tuple order, ASCII-only JSON responses, error line numbers, and argparse help/choice order."
 ids = [
   "28bab86d3d",  # baseline.py _find_filing_id: drop str() | str(chosen["filing_id"]) -> (chosen["filing_id"])
   "7939eae061",  # baseline.py _find_filing_id: drop str() | str(chosen["filing_id"]) -> (chosen["filing_id"])
@@ -439,9 +429,10 @@ ids = [
   "0de5f8181d",  # baseline.py load_questions: minus one | 1 -> 0
   "fe097101fa",  # baseline.py load_questions: plus one | 1 -> 2
   "3648a7cc69",  # baseline.py load_questions: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "ac82d8f6b9",  # baseline.py _write_output_safely: other text | ".baseline_tmp_" -> '.baseline_tmp_~'
+  "54a542f4fa",  # baseline.py _write_output_safely: other text | "utf-8" -> 'utf-8~'
   "9abc12d4e9",  # baseline.py run_baseline: flip | False -> True
   "94b3d01c9f",  # baseline.py run_baseline: flip | False -> True
-  "d69b4ed736",  # baseline.py run_baseline: other text | "utf-8" -> 'utf-8~'
   "63ff4404cf",  # baseline.py main: other text | "utf-8" -> 'utf-8~'
   "81e3f2a2ce",  # baseline.py main: swap order | "floor", "lexical" -> "lexical", "floor"
   "26edb4f365",  # baseline.py main: swap order | "dev", "exam" -> "exam", "dev"

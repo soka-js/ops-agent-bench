@@ -12,8 +12,10 @@ import calendar
 import datetime as dt
 import json
 import math
+import os
 import re
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -473,15 +475,30 @@ def match_account(
 # ------------------------------------------------------------------ Step 4: row selection & scale
 
 
+def _parse_iso_date(text: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError as exc:
+        raise BaselineError(f"invalid ISO date: {text!r}") from exc
+
+
 def _months_inclusive(start_iso: str, end_iso: str) -> int | None:
     if not start_iso or not end_iso:
         return None
-    try:
-        start = dt.date.fromisoformat(start_iso)
-        end = dt.date.fromisoformat(end_iso)
-    except ValueError:
-        return None
+    start = _parse_iso_date(start_iso)
+    end = _parse_iso_date(end_iso)
     return (end.year - start.year) * 12 + (end.month - start.month) + 1
+
+
+def _require_company(toolbox: Any, source: str, company_id: str) -> dict[str, Any]:
+    resp = toolbox.call("find_company", {"query": company_id})
+    company = next(
+        (c for c in resp["companies"] if c["source"] == source and c["company_id"] == company_id),
+        None,
+    )
+    if company is None:
+        raise BaselineError(f"company not found in store: {source} {company_id}")
+    return company
 
 
 def _find_filing_id(
@@ -490,14 +507,7 @@ def _find_filing_id(
     company_id: str,
     filing_year: str | None,
 ) -> str | None:
-    resp = toolbox.call("find_company", {"query": company_id})
-    company = next(
-        (c for c in resp["companies"] if c["source"] == source and c["company_id"] == company_id),
-        None,
-    )
-    if company is None:
-        return None
-
+    company = _require_company(toolbox, source, company_id)
     filings = company["filings"]
     if source == "sec":
         ten_ks = [f for f in filings if f["form"] == "10-K"]
@@ -505,8 +515,9 @@ def _find_filing_id(
             return None
         if filing_year is not None:
             by_year = [f for f in ten_ks if f["fiscal_year"] == filing_year]
-            if by_year:
-                ten_ks = by_year
+            if not by_year:
+                return None
+            ten_ks = by_year
         chosen = max(ten_ks, key=lambda f: (f["period"], f["filed"], f["filing_id"]))
         return str(chosen["filing_id"])
 
@@ -597,7 +608,7 @@ def _filter_cvm_rows(
     return matched
 
 
-def _scale_row_value(toolbox: Any, source: str, row: dict[str, str]) -> str | None:
+def _scale_row_value(toolbox: Any, source: str, row: dict[str, str]) -> str:
     raw = row["value"].strip()
     if source == "sec":
         return str(toolbox.call("calculate", {"expression": raw})["result"])
@@ -606,7 +617,7 @@ def _scale_row_value(toolbox: Any, source: str, row: dict[str, str]) -> str | No
         return str(toolbox.call("calculate", {"expression": f"({raw}) * 1000"})["result"])
     if scale == "UNIDADE":
         return str(toolbox.call("calculate", {"expression": raw})["result"])
-    return None
+    raise BaselineError(f"unsupported CVM scale: {scale!r}")
 
 
 def select_and_scale_value(
@@ -632,13 +643,7 @@ def select_and_scale_value(
     if not filtered:
         return None
 
-    scaled_values: list[str] = []
-    for row in filtered:
-        val = _scale_row_value(toolbox, source, row)
-        if val is None:
-            return None
-        scaled_values.append(val)
-
+    scaled_values = [_scale_row_value(toolbox, source, row) for row in filtered]
     unique_vals = set(scaled_values)
     if len(unique_vals) != 1:
         return None
@@ -736,6 +741,7 @@ def answer_lexical(
     if not parsed.is_comparison:
         if len(parsed.company_ids) != 1:
             return answer_floor()
+        _require_company(toolbox, parsed.source, parsed.company_ids[0])
         result = _evaluate_company(
             toolbox, parsed, parsed.company_ids[0], use_glossary, threshold
         )
@@ -750,6 +756,9 @@ def answer_lexical(
 
     if len(parsed.company_ids) < 2:
         return answer_floor()
+
+    for cid in parsed.company_ids:
+        _require_company(toolbox, parsed.source, cid)
 
     evaluated: list[tuple[Decimal, str, ValueResult]] = []
     all_evidence: list[tuple[str, str, str]] = []
@@ -823,6 +832,22 @@ def load_questions(questions_path: Path) -> list[tuple[str, str]]:
     return items
 
 
+def _write_output_safely(out_path: Path, payload: str) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw_tmp = tempfile.mkstemp(prefix=".baseline_tmp_", dir=out_path.parent)
+    os.close(fd)
+    tmp_path = Path(raw_tmp)
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+        try:
+            os.link(tmp_path, out_path)
+        except FileExistsError as exc:
+            raise BaselineError(f"output file already exists: {out_path}") from exc
+    finally:
+        tmp_path.unlink()
+
+
 def run_baseline(
     root: Path,
     system: str,
@@ -861,10 +886,8 @@ def run_baseline(
                 resp_text = json.dumps(resp, ensure_ascii=False)
                 rows.append({"id": qid, "response": resp_text})
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
-    with open(out_path, "x", encoding="utf-8", newline="\n") as handle:
-        handle.write(payload)
+    _write_output_safely(out_path, payload)
     return len(rows)
 
 
