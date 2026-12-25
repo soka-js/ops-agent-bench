@@ -20,3 +20,19 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
   cambio, funciona.
 - **Por qué no detiene:** ninguna regla pide importar `store` así, y falla con ruido. Falta corregir el
   texto del motivo.
+
+## Etapa C: línea base
+
+### P3. Una fecha rota en una fila de la CVM se puede contestar como `no_answer`
+- **Dónde:** `scripts/baseline.py`, `_filter_cvm_rows`. La fila se descarta porque la fecha no coincide, antes de
+  revisar si es una fecha.
+- **Caso:** `v1-dev-006` con `period_end` = `2025-13-99`, o con ese `period_start` en un saldo, da `no_answer`. Sin
+  alterar, da `48487647000`.
+- **Por qué no detiene:** ninguna función se traga un error, solo no encuentra la fila. El almacén actual tiene 0
+  fechas inválidas en `DT_INI_EXERC` y en `DT_FIM_EXERC`.
+
+### P4. Si no se puede borrar el archivo temporal, queda en la carpeta
+- **Dónde:** `scripts/baseline.py`, `_write_output_safely`.
+- **Caso:** con un `unlink` que lanza `PermissionError`, la corrida sale con 1 y queda un `.baseline_tmp_*` junto a
+  `--out`.
+- **Por qué no detiene:** el error se ve y `--out` está completo o no existe, nunca a medias.
