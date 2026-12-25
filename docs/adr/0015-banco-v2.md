@@ -13,6 +13,12 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
 - Un generador de prueba sacó 120 preguntas difíciles, 24 por tipo, sin repetir empresas ni empates. Usa 252 de
   las 417 empresas disponibles de la CVM.
 
+Medido el 2026-12-25 en la primera versión de las 60 preguntas de ajuste, que pasaron todas las comprobaciones:
+- 52 dicen el nombre habitual de la cifra, como `total assets`. Las otras 8 son las del estilo que lo prohibía.
+- `lexical`, sin ajustar, acierta 14 de 60: las 14 que no tienen respuesta y ninguna de las otras 46.
+- Un programa de palabras clave, escrito después de ver las preguntas, entiende qué piden esas 52 y ninguna de las 8.
+  Es un techo: recibe los nombres de las empresas y no calcula la respuesta.
+
 ## Decisión
 - **V1. Dos bloques.** `R`, redacción: los mismos datos y respuestas de `v1`, con otras palabras; 200 de examen y
   40 de ajuste. `D`, difíciles: 100 de examen y 20 de ajuste. `v1` queda intacto, como control.
@@ -47,10 +53,19 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
   `prompts/house_rules.md` y no en la pregunta: qué informe se usa, qué utilidad y qué patrimonio, cómo se calcula cada
   razón y en qué unidad se responde. Dicen lo mismo que definía `v1`. Las reciben igual quien escribe, quien comprueba,
   el agente y la línea base.
-- **V11. Ocho estilos,** repartidos por igual con la semilla: chat, correo, palabras de todos los días, jerga de analista,
-  orden, al revés, periodista y lista de tareas. Los encargos, las instrucciones y las comprobaciones quedan en el repo.
+- **V11. Ocho estilos,** repartidos por igual con la semilla: chat, correo, nota de voz, analista, orden,
+  al revés, periodista y lista de tareas. Los encargos, las instrucciones y las comprobaciones quedan en el repo.
 - **V12. Primero las de ajuste.** Se escriben y se comprueban las 60 de ajuste, SOKA las lee, y con lo aprendido se
-  escriben las 300 de examen. Después de eso las instrucciones no cambian.
+  escriben las 300 de examen. Después de eso las instrucciones no cambian. V13 salió de la primera versión de las 60; por
+  eso se escriben otra vez.
+- **V13. Cómo se nombra la cifra.** Tres grupos iguales, 100 de examen y 20 de ajuste cada uno:
+  1. `usual`: con su nombre habitual, como `current ratio`.
+  2. `other_name`: con otro nombre aceptado, como `working capital ratio`.
+  3. `described`: descrita en palabras de todos los días, sin términos contables.
+
+  Se reparten con la semilla dentro de cada tipo, para que ningún grupo quede con más preguntas fáciles. La tabla de
+  nombres habituales y la lista de términos están en `prompts/v2_writer.md`, y un programa revisa que se cumplan. El
+  estilo "palabras de todos los días" se cambia por "nota de voz". Los resultados se publican también por grupo.
 
 ## Alternativa
 - **V1.** Una sola mezcla, sin separar qué falla por la redacción y qué por la dificultad.
@@ -60,6 +75,8 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
 - **V5.** Botar las dudosas.
 - **V10.** Poner cada definición dentro de la pregunta, como en `v1`: textos largos y parecidos entre sí.
 - **V8.** No tocar `lexical`. Sería competir contra un rival preparado para otro examen.
+- **V13.** Dejar las instrucciones como estaban. La línea base ajustada podría quedar tan alta que un agente casi no
+  tendría cómo superarla.
 
 ## Consecuencias
 - Margen de error al 95 %, en el peor caso: ±5,7 puntos en las 300, ±6,9 en `R` y ±9,8 en `D`. Por tipo difícil, con
@@ -67,9 +84,13 @@ Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-
 - Decir siempre "no se puede" acierta 25 % de `R` y 20 % de `D`.
 - Quien escribe es una IA y quien contesta también. Puede favorecer al agente, sobre todo si es de la misma familia.
   Se declara, y V5 evita la parte más grave.
+- V13 hace el banco más difícil para la línea base, y eso puede favorecer al agente. Por eso los grupos son iguales, el
+  resultado se publica por grupo, y se decidió antes de correr cualquier agente. Por grupo, con 100 preguntas, el margen
+  es ±9,8 puntos.
 - Hay que ampliar los dos cálculos, el generador y el calificador. El calificador tiene que seguir dando lo mismo en
   `v1`.
 - El costo de correr al agente no se ha medido. Se mide con las 60 de ajuste antes de gastar en el examen.
 
 ## Estado
-aprobada 2026-12-25. V10 a V12 se agregaron ese mismo día, antes de escribir la primera pregunta.
+aprobada 2026-12-25. V10 a V12 se agregaron ese mismo día, antes de escribir la primera pregunta. V13 se aprobó también
+ese día, después de leer la primera versión de las 60 de ajuste y antes de correr un agente.
