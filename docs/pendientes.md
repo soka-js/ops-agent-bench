@@ -50,6 +50,35 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **Caso:** el almacén se construye y queda con una columna de más. `source_id` sigue siendo correcto. Solo pasaría con
   un ZIP nuevo de la SEC que cambie el formato.
 
+## Banco `v2`
+
+### P18. `build_specs_v2.py` no revisa que `restated.csv` esté completo ni que sus filas sean conocidas
+- **Dónde:** `scripts/build_specs_v2.py`, `load_restated_data`.
+- **Caso:** una fila con una empresa o una métrica desconocida, o con una columna de más, se acepta sin aviso y no cambia
+  la salida. Un archivo cortado dentro del último número se lee con esa cifra mal.
+- **Por qué no detiene:** solo pasa si alguien altera el archivo a mano. `restated.py` ya no lo deja a medias, y el
+  `restated.csv` usado es idéntico al que calcula `restated_sql.py`.
+
+### P19. Una fila corta da un error de Python en vez de `FAIL`
+- **Caso:** en `restated.csv`, `TypeError`; en un CSV de la CVM, `IndexError` en `scripts/restated.py`.
+- **Por qué no detiene:** el programa se detiene, se ve el error y no escribe nada. Los ZIP están fijados por SHA-256.
+
+### P20. Una fila repetida en `companies.csv` o en `facts.csv` no se nota
+- **Dónde:** `load_calc_data`, en `scripts/build_benchmark.py`. Con una empresa repetida, una pregunta de contar puede
+  traerla dos veces; con un dato repetido, gana el último.
+- **Por qué no detiene:** los dos archivos están congelados en `benchmark/v1/inputs/`, con su SHA-256 en una prueba.
+
+### P21. La carpeta que crea `build_specs_v2.py` no hereda los permisos de Windows
+- **Dónde:** `scripts/build_specs_v2.py`, `build_specs`. `tempfile.mkdtemp` crea la carpeta con permisos cerrados y el
+  cambio de nombre los conserva.
+- **Caso:** en `icacls`, la salida solo da acceso a `SYSTEM`, a los administradores y al dueño. `restated.csv` sí hereda.
+- **Por qué no detiene:** los bytes son los mismos y quien la crea la puede leer. Revisarlo antes de congelar el banco.
+
+### P22. Si el proceso muere a media escritura, queda una carpeta `.specs_v2_tmp_*` junto a `--out`
+- **Caso:** también queda si fallan la escritura y la limpieza, y entonces el `FAIL` no la nombra. Trae preguntas y
+  respuestas del examen, y `.gitignore` solo cubre `build/`.
+- **Por qué no detiene:** `--out` no se crea, así que nada parece bueno, y todas las corridas escriben en `build/`.
+
 ## Antes de la primera corrida con un modelo real
 
 ### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
