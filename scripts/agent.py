@@ -10,7 +10,9 @@ import copy
 import datetime as dt
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +43,14 @@ RESUME_CHECK_KEYS: tuple[str, ...] = (
     "prompt_sha256",
     "questions_sha256",
     "store_sha256",
+    "max_steps",
+)
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_RUN_NAME_RE = re.compile(r"^[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$")
+_WINDOWS_RESERVED_NAMES: frozenset[str] = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
 )
 
 
@@ -76,27 +86,61 @@ def _strict_json_loads(text: str) -> Any:
     return json.loads(text, object_pairs_hook=no_dups, parse_constant=reject_constant)
 
 
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def _strict_json_dumps(payload: Any, *, indent: int | None = None) -> str:
+    dumped = json.dumps(payload, indent=indent, ensure_ascii=False, allow_nan=False)
+    return _SURROGATE_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", dumped)
+
+
+def _sanitize_json_value(value: Any) -> Any:
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "-Infinity" if value < 0 else "Infinity"
+        return value
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_json_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_json_value(v) for v in value)
+    return value
+
+
+def _sanitize_reply(reply: models.ModelReply) -> models.ModelReply:
+    sanitized_calls = tuple(
+        models.ToolCall(
+            id=tc.id,
+            name=tc.name,
+            arguments=_sanitize_json_value(tc.arguments),
+        )
+        for tc in reply.tool_calls
+    )
+    return models.ModelReply(text=reply.text, tool_calls=sanitized_calls, usage=reply.usage)
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
     fd, raw_tmp = tempfile.mkstemp(prefix=".run_tmp_", dir=path.parent)
     os.close(fd)
     tmp_path = Path(raw_tmp)
     try:
-        tmp_path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
+        tmp_path.write_bytes(data)
         os.replace(tmp_path, path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
 
 
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    text = _strict_json_dumps(payload, indent=2) + "\n"
+    _write_bytes_atomic(path, text.encode("utf-8"))
+
+
 def _validate_run_name(name: str) -> str:
-    if not isinstance(name, str) or not name.strip():
-        raise AgentError("--name must be non-empty")
-    if name in (".", "..") or "/" in name or "\\" in name or ":" in name:
+    if not isinstance(name, str) or _RUN_NAME_RE.fullmatch(name) is None:
         raise AgentError(f"invalid run name: {name!r}")
+    if name.partition(".")[0].upper() in _WINDOWS_RESERVED_NAMES:
+        raise AgentError(f"reserved Windows run name: {name!r}")
     return name
 
 
@@ -222,44 +266,77 @@ class _RunRecorder:
             self.tool_errors += 1
 
         with open(self.events_path, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+            handle.write(_strict_json_dumps(event) + "\n")
         return event
 
     def record_response(self, question_id: str, response: str) -> None:
         row = {"id": question_id, "response": response}
         with open(self.responses_path, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            handle.write(_strict_json_dumps(row) + "\n")
         self.answered += 1
 
 
-def _load_existing_responses(
-    responses_path: Path, valid_ids: frozenset[str]
+def _split_lf_lines(raw: bytes) -> list[bytes]:
+    parts = raw.split(b"\n")
+    lines = [part + b"\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    return lines
+
+
+def _read_jsonl_for_resume(
+    path: Path,
+) -> tuple[list[tuple[int, Any]], bytes | None, str | None]:
+    if not path.exists():
+        return [], None, None
+
+    raw = path.read_bytes()
+    raw_lines = _split_lf_lines(raw)
+    parsed: list[tuple[int, Any]] = []
+    repaired_bytes: bytes | None = None
+    dropped_text: str | None = None
+
+    for line_no, raw_line in enumerate(raw_lines, 1):
+        has_newline = raw_line.endswith(b"\n")
+        try:
+            obj = _strict_json_loads(raw_line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            if not has_newline:
+                dropped_text = raw_line.decode("utf-8", errors="backslashreplace")
+                repaired_bytes = b"".join(raw_lines[:-1])
+                break
+            raise AgentError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
+        parsed.append((line_no, obj))
+        if not has_newline:
+            repaired_bytes = raw.rstrip(b"\r") + b"\n"
+
+    return parsed, repaired_bytes, dropped_text
+
+
+def _validate_existing_responses(
+    responses_path: Path,
+    rows: list[tuple[int, Any]],
+    valid_ids: frozenset[str],
 ) -> set[str]:
-    if not responses_path.exists():
-        return set()
     done_ids: set[str] = set()
-    with open(responses_path, encoding="utf-8") as handle:
-        for line_no, line in enumerate(handle, 1):
-            try:
-                obj = _strict_json_loads(line)
-            except (json.JSONDecodeError, ValueError) as exc:
-                raise AgentError(f"{responses_path}:{line_no}: invalid JSON: {exc}") from exc
-            if not isinstance(obj, dict) or set(obj.keys()) != RESPONSE_KEYS:
-                raise AgentError(
-                    f"{responses_path}:{line_no}: expected 'id' and 'response'"
-                )
-            qid, resp = obj["id"], obj["response"]
-            if not isinstance(qid, str) or not isinstance(resp, str):
-                raise AgentError(f"{responses_path}:{line_no}: invalid response row")
-            if qid in done_ids:
-                raise AgentError(f"{responses_path}:{line_no}: duplicate id {qid!r}")
-            if qid not in valid_ids:
-                raise AgentError(f"{responses_path}:{line_no}: unknown id {qid!r}")
-            done_ids.add(qid)
+    for line_no, obj in rows:
+        if not isinstance(obj, dict) or set(obj.keys()) != RESPONSE_KEYS:
+            raise AgentError(f"{responses_path}:{line_no}: expected 'id' and 'response'")
+        qid, resp = obj["id"], obj["response"]
+        if not isinstance(qid, str) or not isinstance(resp, str):
+            raise AgentError(f"{responses_path}:{line_no}: invalid response row")
+        if qid in done_ids:
+            raise AgentError(f"{responses_path}:{line_no}: duplicate id {qid!r}")
+        if qid not in valid_ids:
+            raise AgentError(f"{responses_path}:{line_no}: unknown id {qid!r}")
+        done_ids.add(qid)
     return done_ids
 
 
-def _load_existing_events(events_path: Path) -> dict[str, int]:
+def _validate_existing_events(
+    events_path: Path,
+    rows: list[tuple[int, Any]],
+) -> tuple[dict[str, int], set[str]]:
     counts = {
         "seq": 0,
         "steps": 0,
@@ -268,40 +345,31 @@ def _load_existing_events(events_path: Path) -> dict[str, int]:
         "input_tokens": 0,
         "output_tokens": 0,
     }
-    if not events_path.exists():
-        return counts
-    with open(events_path, encoding="utf-8") as handle:
-        for line_no, line in enumerate(handle, 1):
-            try:
-                obj = _strict_json_loads(line)
-            except (json.JSONDecodeError, ValueError) as exc:
-                raise AgentError(f"{events_path}:{line_no}: invalid JSON: {exc}") from exc
-            if not isinstance(obj, dict):
-                raise AgentError(f"{events_path}:{line_no}: expected JSON object")
-            seq = obj.get("seq")
-            if isinstance(seq, bool) or not isinstance(seq, int) or seq <= counts["seq"]:
-                raise AgentError(f"{events_path}:{line_no}: invalid seq {seq!r}")
-            counts["seq"] = seq
-            kind = obj.get("kind")
-            if kind == "model_reply":
-                counts["steps"] += 1
-                counts["input_tokens"] += int(obj["input_tokens"])
-                counts["output_tokens"] += int(obj["output_tokens"])
-            elif kind == "tool_call":
-                counts["tool_calls"] += 1
-            elif kind == "tool_error":
-                counts["tool_errors"] += 1
-    return counts
+    completed_qids: set[str] = set()
+    for line_no, obj in rows:
+        if not isinstance(obj, dict):
+            raise AgentError(f"{events_path}:{line_no}: expected JSON object")
+        seq = obj.get("seq")
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq <= counts["seq"]:
+            raise AgentError(f"{events_path}:{line_no}: invalid seq {seq!r}")
+        counts["seq"] = seq
+        kind = obj.get("kind")
+        if kind == "model_reply":
+            counts["steps"] += 1
+            counts["input_tokens"] += int(obj["input_tokens"])
+            counts["output_tokens"] += int(obj["output_tokens"])
+        elif kind == "tool_call":
+            counts["tool_calls"] += 1
+        elif kind == "tool_error":
+            counts["tool_errors"] += 1
+        elif kind in ("final", "max_steps"):
+            qid = obj.get("question_id")
+            if isinstance(qid, str):
+                completed_qids.add(qid)
+    return counts, completed_qids
 
 
-def _load_resume_state(
-    run_dir: Path,
-    expected: dict[str, Any],
-    valid_ids: frozenset[str],
-) -> tuple[str, set[str], dict[str, int]]:
-    meta_path = run_dir / "run.json"
-    if not meta_path.is_file():
-        raise AgentError(f"cannot resume: missing {meta_path}")
+def _validate_resume_meta(meta_path: Path, expected: dict[str, Any]) -> dict[str, Any]:
     try:
         existing = _strict_json_loads(meta_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, ValueError) as exc:
@@ -314,14 +382,76 @@ def _load_resume_state(
             raise AgentError(
                 f"cannot resume: {key} mismatch (recorded {existing.get(key)!r}, current {expected[key]!r})"
             )
-
-    started_utc = existing.get("started_utc")
-    if not isinstance(started_utc, str) or not started_utc:
+    if not isinstance(existing.get("started_utc"), str) or not existing["started_utc"]:
         raise AgentError(f"{meta_path}: missing valid 'started_utc'")
+    if not isinstance(existing.get("code_commit"), str) or not existing["code_commit"]:
+        raise AgentError(f"{meta_path}: missing valid 'code_commit'")
+    if not isinstance(existing.get("code_dirty"), bool):
+        raise AgentError(f"{meta_path}: missing valid 'code_dirty'")
+    if not isinstance(existing.get("resumed"), list):
+        raise AgentError(f"{meta_path}: missing valid 'resumed'")
+    return existing
 
-    done_ids = _load_existing_responses(run_dir / "responses.jsonl", valid_ids)
-    counts = _load_existing_events(run_dir / "events.jsonl")
-    return started_utc, done_ids, counts
+
+def _load_resume_state(
+    run_dir: Path,
+    expected: dict[str, Any],
+    valid_ids: frozenset[str],
+    target_ids: frozenset[str],
+    limit: int | None,
+) -> tuple[dict[str, Any], set[str], _RunRecorder, list[dict[str, Any]]]:
+    meta_path = run_dir / "run.json"
+    responses_path = run_dir / "responses.jsonl"
+    events_path = run_dir / "events.jsonl"
+
+    existing = _validate_resume_meta(meta_path, expected)
+    resp_rows, resp_repair, resp_dropped = _read_jsonl_for_resume(responses_path)
+    done_ids = _validate_existing_responses(responses_path, resp_rows, valid_ids)
+
+    outside_limit = sorted(done_ids - target_ids)
+    if outside_limit:
+        raise AgentError(
+            f"cannot resume: --limit {limit} excludes already answered question(s): {', '.join(outside_limit)}"
+        )
+
+    ev_rows, ev_repair, ev_dropped = _read_jsonl_for_resume(events_path)
+    counts, completed_qids = _validate_existing_events(events_path, ev_rows)
+
+    missing_events = sorted(done_ids - completed_qids)
+    if missing_events:
+        raise AgentError(
+            f"cannot resume: response(s) without final/max_steps event: {', '.join(missing_events)}"
+        )
+
+    if ev_repair is not None:
+        _write_bytes_atomic(events_path, ev_repair)
+    if resp_repair is not None:
+        _write_bytes_atomic(responses_path, resp_repair)
+
+    dropped: dict[str, str] = {}
+    if ev_dropped is not None:
+        dropped["events.jsonl"] = ev_dropped
+    if resp_dropped is not None:
+        dropped["responses.jsonl"] = resp_dropped
+
+    resumed_entry = {
+        "utc": _utc_now(),
+        "code_commit": expected["code_commit"],
+        "code_dirty": expected["code_dirty"],
+        "dropped": dropped,
+    }
+    resumed_history = [*existing["resumed"], resumed_entry]
+    recorder = _RunRecorder(
+        run_dir=run_dir,
+        seq=counts["seq"],
+        answered=len(done_ids),
+        steps=counts["steps"],
+        tool_calls=counts["tool_calls"],
+        tool_errors=counts["tool_errors"],
+        input_tokens=counts["input_tokens"],
+        output_tokens=counts["output_tokens"],
+    )
+    return existing, done_ids, recorder, resumed_history
 
 
 def _call_model_with_retry(
@@ -339,24 +469,42 @@ def _call_model_with_retry(
     while True:
         t0 = clock()
         try:
-            reply = model.step(copy.deepcopy(messages), copy.deepcopy(tools_spec))
+            raw_reply = model.step(copy.deepcopy(messages), copy.deepcopy(tools_spec))
         except models.ModelError as exc:
             elapsed_ms = _elapsed_ms(clock, t0)
-            if not exc.retryable or attempt >= len(retry_delays):
-                raise
-            delay = retry_delays[attempt]
+            if exc.retryable and attempt < len(retry_delays):
+                delay = retry_delays[attempt]
+                recorder.record_event(
+                    question_id=question_id,
+                    step=step,
+                    kind="retry",
+                    content={"attempt": attempt + 1, "delay_s": delay, "error": str(exc)},
+                    ms=elapsed_ms,
+                )
+                sleep_fn(delay)
+                attempt += 1
+                continue
             recorder.record_event(
                 question_id=question_id,
                 step=step,
-                kind="retry",
-                content={"attempt": attempt + 1, "delay_s": delay, "error": str(exc)},
+                kind="error",
+                content={"where": "model", "type": type(exc).__name__, "error": str(exc)},
                 ms=elapsed_ms,
             )
-            sleep_fn(delay)
-            attempt += 1
-            continue
+            raise
+        except Exception as exc:
+            elapsed_ms = _elapsed_ms(clock, t0)
+            recorder.record_event(
+                question_id=question_id,
+                step=step,
+                kind="error",
+                content={"where": "model", "type": type(exc).__name__, "error": str(exc)},
+                ms=elapsed_ms,
+            )
+            raise
 
         elapsed_ms = _elapsed_ms(clock, t0)
+        reply = _sanitize_reply(raw_reply)
         serialized_calls = [
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
             for tc in reply.tool_calls
@@ -403,9 +551,20 @@ def _execute_tool_call(
             "role": "tool",
             "tool_call_id": tc.id,
             "name": tc.name,
-            "content": json.dumps({"error": str(exc)}, ensure_ascii=False),
+            "content": _strict_json_dumps({"error": str(exc)}),
             "is_error": True,
         }
+    except Exception as exc:
+        elapsed_ms = _elapsed_ms(clock, t0)
+        recorder.record_event(
+            question_id=question_id,
+            step=step,
+            kind="error",
+            content={"where": "tool", "type": type(exc).__name__, "error": str(exc)},
+            ms=elapsed_ms,
+        )
+        raise
+
     elapsed_ms = _elapsed_ms(clock, t0)
     recorder.record_event(
         question_id=question_id,
@@ -418,7 +577,7 @@ def _execute_tool_call(
         "role": "tool",
         "tool_call_id": tc.id,
         "name": tc.name,
-        "content": json.dumps(result, ensure_ascii=False),
+        "content": _strict_json_dumps(result),
         "is_error": False,
     }
 
@@ -479,6 +638,7 @@ def _build_run_metadata(
     finished_utc: str | None,
     question_count: int,
     recorder: _RunRecorder,
+    resumed: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
         **base,
@@ -491,6 +651,7 @@ def _build_run_metadata(
         "tool_errors": recorder.tool_errors,
         "input_tokens": recorder.input_tokens,
         "output_tokens": recorder.output_tokens,
+        "resumed": resumed,
     }
 
 
@@ -528,34 +689,40 @@ def _prepare_run_inputs(
     return run_name, resolved_prompt, prompt_text, questions_path, all_questions
 
 
-def _init_recorder(
+def _init_run_state(
     run_dir: Path,
     resume: bool,
     base_meta: dict[str, Any],
     valid_ids: frozenset[str],
-) -> tuple[str, set[str], _RunRecorder]:
+    target_ids: frozenset[str],
+    limit: int | None,
+) -> tuple[dict[str, Any], str, set[str], _RunRecorder, list[dict[str, Any]]]:
     if resume:
-        started_utc, done_ids, counts = _load_resume_state(
+        if not run_dir.is_dir():
+            raise AgentError(f"cannot resume: missing {run_dir}")
+        meta_path = run_dir / "run.json"
+        if not meta_path.exists():
+            if not (run_dir / "events.jsonl").exists() and not (run_dir / "responses.jsonl").exists():
+                return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), []
+            raise AgentError(f"cannot resume: missing {meta_path}")
+        existing, done_ids, recorder, resumed_history = _load_resume_state(
             run_dir=run_dir,
             expected=base_meta,
             valid_ids=valid_ids,
+            target_ids=target_ids,
+            limit=limit,
         )
-        recorder = _RunRecorder(
-            run_dir=run_dir,
-            seq=counts["seq"],
-            answered=len(done_ids),
-            steps=counts["steps"],
-            tool_calls=counts["tool_calls"],
-            tool_errors=counts["tool_errors"],
-            input_tokens=counts["input_tokens"],
-            output_tokens=counts["output_tokens"],
-        )
-        return started_utc, done_ids, recorder
+        preserved_meta = {
+            **base_meta,
+            "code_commit": existing["code_commit"],
+            "code_dirty": existing["code_dirty"],
+        }
+        return preserved_meta, existing["started_utc"], done_ids, recorder, resumed_history
 
     if run_dir.exists():
         raise AgentError(f"run directory already exists: {run_dir}")
     run_dir.mkdir(parents=True, exist_ok=False)
-    return _utc_now(), set(), _RunRecorder(run_dir=run_dir)
+    return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), []
 
 
 def run_agent(
@@ -582,7 +749,7 @@ def run_agent(
     )
     target_questions = all_questions[:limit]
     code_commit, code_dirty = git_info_fn(ROOT)
-    base_meta: dict[str, Any] = {
+    current_meta: dict[str, Any] = {
         "name": run_name,
         "model": model.name,
         "split": split,
@@ -596,36 +763,52 @@ def run_agent(
     }
 
     run_dir = root / "runs" / run_name
-    started_utc, done_ids, recorder = _init_recorder(
-        run_dir, resume, base_meta, frozenset(qid for qid, _ in all_questions)
+    base_meta, started_utc, done_ids, recorder, resumed_history = _init_run_state(
+        run_dir=run_dir,
+        resume=resume,
+        base_meta=current_meta,
+        valid_ids=frozenset(qid for qid, _ in all_questions),
+        target_ids=frozenset(qid for qid, _ in target_questions),
+        limit=limit,
     )
     meta_path = run_dir / "run.json"
     _write_json_atomic(
         meta_path,
-        _build_run_metadata(base_meta, started_utc, None, len(target_questions), recorder),
+        _build_run_metadata(
+            base_meta, started_utc, None, len(target_questions), recorder, resumed_history
+        ),
     )
 
     tb_ctx = nullcontext(toolbox) if toolbox is not None else tools.Toolbox(store_path)
     with tb_ctx as active_toolbox:
-        for qid, qtext in target_questions:
-            if qid in done_ids:
-                continue
-            response = _run_question(
-                model=model, toolbox=active_toolbox, prompt_text=prompt_text,
-                question_id=qid, question_text=qtext, tools_spec=tools.TOOLS,
-                max_steps=max_steps, recorder=recorder, retry_delays=retry_delays,
-                sleep_fn=sleep_fn, clock=clock,
-            )
-            recorder.record_response(qid, response)
+        try:
+            for qid, qtext in target_questions:
+                if qid in done_ids:
+                    continue
+                response = _run_question(
+                    model=model, toolbox=active_toolbox, prompt_text=prompt_text,
+                    question_id=qid, question_text=qtext, tools_spec=tools.TOOLS,
+                    max_steps=max_steps, recorder=recorder, retry_delays=retry_delays,
+                    sleep_fn=sleep_fn, clock=clock,
+                )
+                recorder.record_response(qid, response)
+                _write_json_atomic(
+                    meta_path,
+                    _build_run_metadata(
+                        base_meta, started_utc, None, len(target_questions), recorder, resumed_history
+                    ),
+                )
+        except BaseException:
             _write_json_atomic(
                 meta_path,
                 _build_run_metadata(
-                    base_meta, started_utc, None, len(target_questions), recorder
+                    base_meta, started_utc, None, len(target_questions), recorder, resumed_history
                 ),
             )
+            raise
 
     final_meta = _build_run_metadata(
-        base_meta, started_utc, _utc_now(), len(target_questions), recorder
+        base_meta, started_utc, _utc_now(), len(target_questions), recorder, resumed_history
     )
     _write_json_atomic(meta_path, final_meta)
     return final_meta
