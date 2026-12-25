@@ -117,5 +117,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Falta que SOKA decida si se hace un banco `v2` con preguntas redactadas de otra forma y, después, el
-proveedor, el modelo, el presupuesto y dónde vive la llave. El examen no se corre antes de eso.
+Banco `v2` ([ADR 0015](docs/adr/0015-banco-v2.md)), en la rama `banco-v2` y por partes: datos y respuestas
+exactas (tarea 19), redacción de las preguntas, lectura de SOKA, y congelar. Después, SOKA decide el proveedor,
+el modelo, el presupuesto y dónde vive la llave. Ningún examen se corre antes de eso. Nadie que ajuste el agente
+o la línea base lee el examen de `v1` ni el de `v2`.

@@ -1,0 +1,65 @@
+# ADR 0015 (D15)
+
+## Contexto
+En `v1` las preguntas salen de plantillas. La línea base sin IA acierta 40 de 40 en ajuste y 0 de las 30 que
+tienen respuesta cuando cambia la redacción ([ADR 0012](0012-linea-base.md)). Con ese banco un agente solo
+puede empatar. SOKA eligió el 2026-12-25 un banco nuevo con otra redacción y con preguntas más difíciles.
+Nadie ha corrido el examen de `v1`.
+
+Medido el 2026-12-25 en los datos congelados, sobre empresas con cierre el 2025-12-31 y activo de 1.000.000 o más:
+- 3.912 empresas de la SEC y 423 de la CVM. Ningún nombre se repite.
+- 62 empresas de la CVM cambiaron en su informe de 2025 alguna cifra de 2024, en más de 0,1 %.
+- 1.079 de la SEC y 14 de la CVM no reportan lo necesario para la razón corriente.
+- Un generador de prueba sacó 120 preguntas difíciles, 24 por tipo, sin repetir empresas ni empates. Usa 252 de
+  las 417 empresas disponibles de la CVM.
+
+## Decisión
+- **V1. Dos bloques.** `R`, redacción: los mismos datos y respuestas de `v1`, con otras palabras; 200 de examen y
+  40 de ajuste. `D`, difíciles: 100 de examen y 20 de ajuste. `v1` queda intacto, como control.
+- **V2. Cinco tipos difíciles,** 20 de examen y 4 de ajuste de cada uno:
+  1. **Dos pasos:** hallar la empresa con más activo, patrimonio, caja operativa, utilidad o crecimiento entre
+     cinco, y calcular otra cosa de esa empresa.
+  2. **Contar:** cuántas de cinco cumplen una condición, como tener pérdidas. La respuesta va de 1 a 4, repartida
+     por igual.
+  3. **Brasil y EE. UU.:** comparar dos empresas de cada país, solo con razones que se calculan igual en los dos:
+     razón corriente y crecimiento del activo.
+  4. **Cifra corregida,** solo CVM: cuánto cambió una cifra de 2024 entre el informe de 2024 y el de 2025.
+  5. **Trampa:** dos pasos cuyo último dato no existe. La respuesta correcta es "no se puede". En la CVM solo sirven
+     14 bancos, que no reportan utilidad ni patrimonio en nuestras cuentas: ahí el primer paso es el activo o su
+     crecimiento.
+- **V3. Identificadores.** `R` conserva el CNPJ o CIK, para que lo único que cambie sea la redacción. `D` nombra a las
+  empresas solo por su nombre. Todo en inglés.
+- **V4. Quién escribe.** Gemini, en una conversación nueva y sin ver el repo. Recibe el dato que se pide, nunca la
+  respuesta, y un estilo distinto por pregunta. No puede usar las frases de las plantillas.
+- **V5. Quién comprueba.** Un programa revisa que estén las empresas y las fechas, y que no haya frases de plantilla.
+  Otro modelo, de otra familia, lee solo la pregunta y dice qué pide; tiene que coincidir con el original. Si no, se
+  reescribe hasta tres veces. Las que queden las decide SOKA. **Ninguna se bota:** eso dejaría solo las que una IA
+  entiende. Se publica cuántas se reescribieron.
+- **V6. SOKA lee las 60 de ajuste** antes de congelar. Nadie que ajuste el agente o la línea base lee el examen.
+- **V7. Respuestas exactas.** Como en `v1`: dos cálculos independientes, uno en Python y otro en SQL. Si difieren, se
+  detiene. La selección es fija: sale del SHA-256 de la semilla, sin azar.
+- **V8. Comparación justa.** `lexical` se puede ajustar con las 60 de ajuste, dos veces como máximo, igual que en `v1`.
+  Se publica antes y después de ajustarla.
+- **V9. Qué se afirma.** Antes del examen se fija una sola comparación principal: un modelo contra `lexical` ajustada,
+  sobre las 300 de `v2`, con McNemar y p < 0,05. Lo demás, por bloque o por tipo, es descriptivo.
+
+## Alternativa
+- **V1.** Una sola mezcla, sin separar qué falla por la redacción y qué por la dificultad.
+- **V2.** Solo tres tipos, con más preguntas de cada uno.
+- **V3.** Preguntas en portugués para las empresas de Brasil. Queda para después: cambiaría dos cosas a la vez.
+- **V4.** Que las escriba SOKA a mano: 360 preguntas.
+- **V5.** Botar las dudosas.
+- **V8.** No tocar `lexical`. Sería competir contra un rival preparado para otro examen.
+
+## Consecuencias
+- Margen de error al 95 %, en el peor caso: ±5,7 puntos en las 300, ±6,9 en `R` y ±9,8 en `D`. Por tipo difícil, con
+  20 preguntas, no se afirma nada.
+- Decir siempre "no se puede" acierta 25 % de `R` y 20 % de `D`.
+- Quien escribe es una IA y quien contesta también. Puede favorecer al agente, sobre todo si es de la misma familia.
+  Se declara, y V5 evita la parte más grave.
+- Hay que ampliar los dos cálculos, el generador y el calificador. El calificador tiene que seguir dando lo mismo en
+  `v1`.
+- El costo de correr al agente no se ha medido. Se mide con las 60 de ajuste antes de gastar en el examen.
+
+## Estado
+aprobada 2026-12-25

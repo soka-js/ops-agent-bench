@@ -19,3 +19,4 @@ que él responda.
 | [D12](0012-linea-base.md) | Línea base sin IA: piso y búsqueda por palabras | aprobada 2026-12-24 |
 | [D13](0013-ciclo-del-agente.md) | Ciclo del agente: propio, sin proveedor, con registro completo | aprobada 2026-12-24 |
 | [D14](0014-calidad-de-las-pruebas.md) | Calidad de las pruebas: lista completa de cambios mecánicos en vez de ensayos de 12 | aprobada 2026-12-24 |
+| [D15](0015-banco-v2.md) | Banco `v2`: otra redacción y cinco tipos difíciles, con `v1` de control | aprobada 2026-12-25 |
