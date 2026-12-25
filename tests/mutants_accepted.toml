@@ -219,7 +219,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Python adds the scripts folder to sys.path by itself. It only matters when Python runs with -P, which this project does not use."
+reason = "Running a script from the scripts folder already puts that folder in sys.path. These lines matter only under python -P or -I, or when another program imports the module without that folder in sys.path. This project does neither."
 ids = [
   "cf065fc7ce",  # store.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
   "0537867f8d",  # store.py module: always false | _SCRIPTS_DIR not in sys.path -> False
@@ -460,7 +460,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Python adds the scripts folder to sys.path automatically when running a script; these lines only matter under python -P, which this project does not use."
+reason = "Running a script from the scripts folder already puts that folder in sys.path. These lines matter only under python -P or -I, or when another program imports the module without that folder in sys.path. This project does neither."
 ids = [
   "e57e87c7e4",  # agent.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
   "a67eae2a58",  # agent.py module: always false | _SCRIPTS_DIR not in sys.path -> False
@@ -471,7 +471,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Only changes stdout encoding (on consoles or redirected stdout) when printing non-ASCII text; agent.py prints ASCII-only summaries (run names are ASCII) and writes errors to stderr."
+reason = "Only changes how stdout encodes non-ASCII text. agent.py prints ASCII only (run names are ASCII) and writes errors to stderr. The always-true change also fails if stdout has no reconfigure method, which does not happen when agent.py runs as a script."
 ids = [
   "8eb044b89c",  # agent.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
   "a2ddff422d",  # agent.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
