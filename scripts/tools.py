@@ -206,7 +206,10 @@ def _validate_args(arguments: Any, required: tuple[str, ...]) -> dict[str, str]:
     missing = sorted(expected - provided)
     if missing:
         raise ToolError(f"missing required argument(s): {', '.join(missing)}")
-    extra = sorted(str(name) for name in provided - expected)
+    extra = sorted(
+        name if isinstance(name, str) else f"<{type(name).__name__}>"
+        for name in provided - expected
+    )
     if extra:
         raise ToolError(f"unexpected argument(s): {', '.join(extra)}")
 

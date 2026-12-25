@@ -99,7 +99,12 @@ def _sanitize_json_value(value: Any) -> Any:
             return "-Infinity" if value < 0 else "Infinity"
         return value
     if isinstance(value, dict):
-        return {k: _sanitize_json_value(v) for k, v in value.items()}
+        sanitized: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise TypeError(f"JSON object key must be str, got {type(k).__name__}")
+            sanitized[k] = _sanitize_json_value(v)
+        return sanitized
     if isinstance(value, list):
         return [_sanitize_json_value(v) for v in value]
     if isinstance(value, tuple):
@@ -254,16 +259,18 @@ class _RunRecorder:
             "content": content,
             "ms": ms,
         }
-        if usage is not None:
-            event["input_tokens"] = usage.input_tokens
-            event["output_tokens"] = usage.output_tokens
+        if kind == "model_reply":
             self.steps += 1
-            self.input_tokens += usage.input_tokens
-            self.output_tokens += usage.output_tokens
         elif kind == "tool_call":
             self.tool_calls += 1
         elif kind == "tool_error":
             self.tool_errors += 1
+
+        if usage is not None:
+            event["input_tokens"] = usage.input_tokens
+            event["output_tokens"] = usage.output_tokens
+            self.input_tokens += usage.input_tokens
+            self.output_tokens += usage.output_tokens
 
         with open(self.events_path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(_strict_json_dumps(event) + "\n")
@@ -356,8 +363,6 @@ def _validate_existing_events(
         kind = obj.get("kind")
         if kind == "model_reply":
             counts["steps"] += 1
-            counts["input_tokens"] += int(obj["input_tokens"])
-            counts["output_tokens"] += int(obj["output_tokens"])
         elif kind == "tool_call":
             counts["tool_calls"] += 1
         elif kind == "tool_error":
@@ -366,6 +371,10 @@ def _validate_existing_events(
             qid = obj.get("question_id")
             if isinstance(qid, str):
                 completed_qids.add(qid)
+        if "input_tokens" in obj:
+            counts["input_tokens"] += int(obj["input_tokens"])
+        if "output_tokens" in obj:
+            counts["output_tokens"] += int(obj["output_tokens"])
     return counts, completed_qids
 
 
@@ -399,7 +408,13 @@ def _load_resume_state(
     valid_ids: frozenset[str],
     target_ids: frozenset[str],
     limit: int | None,
-) -> tuple[dict[str, Any], set[str], _RunRecorder, list[dict[str, Any]]]:
+) -> tuple[
+    dict[str, Any],
+    set[str],
+    _RunRecorder,
+    list[dict[str, Any]],
+    tuple[tuple[Path, bytes], ...],
+]:
     meta_path = run_dir / "run.json"
     responses_path = run_dir / "responses.jsonl"
     events_path = run_dir / "events.jsonl"
@@ -423,10 +438,11 @@ def _load_resume_state(
             f"cannot resume: response(s) without final/max_steps event: {', '.join(missing_events)}"
         )
 
+    pending_repairs: list[tuple[Path, bytes]] = []
     if ev_repair is not None:
-        _write_bytes_atomic(events_path, ev_repair)
+        pending_repairs.append((events_path, ev_repair))
     if resp_repair is not None:
-        _write_bytes_atomic(responses_path, resp_repair)
+        pending_repairs.append((responses_path, resp_repair))
 
     dropped: dict[str, str] = {}
     if ev_dropped is not None:
@@ -434,13 +450,17 @@ def _load_resume_state(
     if resp_dropped is not None:
         dropped["responses.jsonl"] = resp_dropped
 
+    prev_resumed = existing["resumed"]
+    prev_dropped = prev_resumed[-1]["dropped"] if prev_resumed else {}
+    new_dropped = {k: v for k, v in dropped.items() if prev_dropped.get(k) != v}
+
     resumed_entry = {
         "utc": _utc_now(),
         "code_commit": expected["code_commit"],
         "code_dirty": expected["code_dirty"],
-        "dropped": dropped,
+        "dropped": new_dropped,
     }
-    resumed_history = [*existing["resumed"], resumed_entry]
+    resumed_history = [*prev_resumed, resumed_entry]
     recorder = _RunRecorder(
         run_dir=run_dir,
         seq=counts["seq"],
@@ -451,7 +471,7 @@ def _load_resume_state(
         input_tokens=counts["input_tokens"],
         output_tokens=counts["output_tokens"],
     )
-    return existing, done_ids, recorder, resumed_history
+    return existing, done_ids, recorder, resumed_history, tuple(pending_repairs)
 
 
 def _call_model_with_retry(
@@ -504,16 +524,38 @@ def _call_model_with_retry(
             raise
 
         elapsed_ms = _elapsed_ms(clock, t0)
-        reply = _sanitize_reply(raw_reply)
-        serialized_calls = [
-            {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
-            for tc in reply.tool_calls
-        ]
+        try:
+            reply = _sanitize_reply(raw_reply)
+            serialized_calls = [
+                {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                for tc in reply.tool_calls
+            ]
+            event_content = {"text": reply.text, "tool_calls": serialized_calls}
+            _strict_json_dumps(event_content)
+        except Exception as exc:
+            requested_tools = [
+                tc.name if isinstance(tc.name, str) else f"<{type(tc.name).__name__}>"
+                for tc in raw_reply.tool_calls
+            ]
+            recorder.record_event(
+                question_id=question_id,
+                step=step,
+                kind="error",
+                content={
+                    "where": "model",
+                    "type": type(exc).__name__,
+                    "error": str(exc),
+                    "tool_calls": requested_tools,
+                },
+                ms=elapsed_ms,
+                usage=raw_reply.usage,
+            )
+            raise
         recorder.record_event(
             question_id=question_id,
             step=step,
             kind="model_reply",
-            content={"text": reply.text, "tool_calls": serialized_calls},
+            content=event_content,
             ms=elapsed_ms,
             usage=reply.usage,
         )
@@ -696,16 +738,23 @@ def _init_run_state(
     valid_ids: frozenset[str],
     target_ids: frozenset[str],
     limit: int | None,
-) -> tuple[dict[str, Any], str, set[str], _RunRecorder, list[dict[str, Any]]]:
+) -> tuple[
+    dict[str, Any],
+    str,
+    set[str],
+    _RunRecorder,
+    list[dict[str, Any]],
+    tuple[tuple[Path, bytes], ...],
+]:
     if resume:
         if not run_dir.is_dir():
             raise AgentError(f"cannot resume: missing {run_dir}")
         meta_path = run_dir / "run.json"
         if not meta_path.exists():
             if not (run_dir / "events.jsonl").exists() and not (run_dir / "responses.jsonl").exists():
-                return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), []
+                return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), [], ()
             raise AgentError(f"cannot resume: missing {meta_path}")
-        existing, done_ids, recorder, resumed_history = _load_resume_state(
+        existing, done_ids, recorder, resumed_history, pending_repairs = _load_resume_state(
             run_dir=run_dir,
             expected=base_meta,
             valid_ids=valid_ids,
@@ -717,12 +766,19 @@ def _init_run_state(
             "code_commit": existing["code_commit"],
             "code_dirty": existing["code_dirty"],
         }
-        return preserved_meta, existing["started_utc"], done_ids, recorder, resumed_history
+        return (
+            preserved_meta,
+            existing["started_utc"],
+            done_ids,
+            recorder,
+            resumed_history,
+            pending_repairs,
+        )
 
     if run_dir.exists():
         raise AgentError(f"run directory already exists: {run_dir}")
     run_dir.mkdir(parents=True, exist_ok=False)
-    return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), []
+    return base_meta, _utc_now(), set(), _RunRecorder(run_dir=run_dir), [], ()
 
 
 def run_agent(
@@ -763,7 +819,7 @@ def run_agent(
     }
 
     run_dir = root / "runs" / run_name
-    base_meta, started_utc, done_ids, recorder, resumed_history = _init_run_state(
+    base_meta, started_utc, done_ids, recorder, resumed_history, pending_repairs = _init_run_state(
         run_dir=run_dir,
         resume=resume,
         base_meta=current_meta,
@@ -778,6 +834,8 @@ def run_agent(
             base_meta, started_utc, None, len(target_questions), recorder, resumed_history
         ),
     )
+    for repair_path, repair_bytes in pending_repairs:
+        _write_bytes_atomic(repair_path, repair_bytes)
 
     tb_ctx = nullcontext(toolbox) if toolbox is not None else tools.Toolbox(store_path)
     with tb_ctx as active_toolbox:

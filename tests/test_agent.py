@@ -2389,3 +2389,215 @@ class TestCorrectionsRound:
         # Also verify the interrupted first attempt of q2 was recorded with its retry and error
         assert any(ev["kind"] == "retry" for ev in q2_events)
         assert any(ev["kind"] == "error" for ev in q2_events)
+
+    def test_p5_dropped_saved_in_run_json_before_repair_and_not_duplicated_on_second_resume(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "Q1"}, {"id": "q2", "question": "Q2"}],
+        )
+        ref_resp_bytes, _ = self._reference_two_q_run(ws, "p5-ref")
+        self._reference_two_q_run(ws, "p5-target")
+
+        run_dir = ws["root"] / "runs" / "p5-target"
+        resp_path = run_dir / "responses.jsonl"
+        ev_path = run_dir / "events.jsonl"
+        meta_path = run_dir / "run.json"
+
+        # Do one clean resume first so prev_resumed has an earlier entry with dropped={},
+        # verifying we inspect prev_resumed[-1] rather than prev_resumed[0].
+        agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel([], name="m-cut"),
+            split="dev",
+            store_path=ws["store"],
+            name="p5-target",
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {"result": "4"}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+
+        resp_lines = resp_path.read_bytes().splitlines(keepends=True)
+        ev_lines = ev_path.read_bytes().splitlines(keepends=True)
+        truncated_ev = b"".join(ev_lines[:5]) + ev_lines[5][:20]
+        truncated_resp = resp_lines[0] + resp_lines[1][:15]
+        expected_ev_drop = ev_lines[5][:20].decode("utf-8")
+        expected_resp_drop = resp_lines[1][:15].decode("utf-8")
+        ev_path.write_bytes(truncated_ev)
+        resp_path.write_bytes(truncated_resp)
+
+        # Simulate process death right after run.json is written, BEFORE repairing events/responses
+        orig_write_bytes = agent._write_bytes_atomic
+        write_order: list[str] = []
+
+        def crash_before_repair(path: Path, data: bytes) -> None:
+            write_order.append(path.name)
+            if path.name != "run.json":
+                raise _CutAfterWrite("died before repairing jsonl")
+            orig_write_bytes(path, data)
+
+        monkeypatch.setattr(agent, "_write_bytes_atomic", crash_before_repair)
+
+        with pytest.raises(_CutAfterWrite):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.ScriptedModel([], name="m-cut"),
+                split="dev",
+                store_path=ws["store"],
+                name="p5-target",
+                prompt_path=ws["prompt"],
+                resume=True,
+                toolbox=FakeToolbox(lambda n, a: {"result": "4"}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+        # run.json MUST have been written FIRST, and already holds both dropped fragments
+        assert write_order[0] == "run.json"
+        meta_mid = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert len(meta_mid["resumed"]) == 2
+        assert meta_mid["resumed"][0]["dropped"] == {}
+        assert meta_mid["resumed"][1]["dropped"] == {
+            "events.jsonl": expected_ev_drop,
+            "responses.jsonl": expected_resp_drop,
+        }
+        assert meta_mid["finished_utc"] is None
+        # Both JSONL files are still unrepaired
+        assert ev_path.read_bytes() == truncated_ev
+        assert resp_path.read_bytes() == truncated_resp
+
+        # Next resume after dying between the two steps: completes without duplicating dropped
+        monkeypatch.setattr(agent, "_write_bytes_atomic", orig_write_bytes)
+        meta_final = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel(
+                [models.ModelReply(text="Ação 2", tool_calls=(), usage=models.Usage(8, 3))],
+                name="m-cut",
+            ),
+            split="dev",
+            store_path=ws["store"],
+            name="p5-target",
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {"result": "4"}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+
+        assert resp_path.read_bytes() == ref_resp_bytes
+        assert len(meta_final["resumed"]) == 3
+        assert meta_final["resumed"][0]["dropped"] == {}
+        assert meta_final["resumed"][1]["dropped"] == {
+            "events.jsonl": expected_ev_drop,
+            "responses.jsonl": expected_resp_drop,
+        }
+        assert meta_final["resumed"][2]["dropped"] == {}
+
+    @pytest.mark.parametrize(
+        "case",
+        ["tuple_key", "duplicate_str_key", "deep_nesting", "unserializable_val", "non_str_tool_name"],
+    )
+    def test_p6_unserializable_model_reply_logs_error_tokens_and_allows_resume(
+        self, tmp_path: Path, case: str
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "Q1"}],
+        )
+
+        extra_calls: tuple[models.ToolCall, ...] = ()
+        expected_tool_names = ["get_values", "calculate"]
+        if case == "tuple_key":
+            bad_args: Any = {(1, 2): "bad"}
+            expected_exc: type[BaseException] = TypeError
+        elif case == "duplicate_str_key":
+            bad_args = {1: "a", "1": "b"}
+            expected_exc = TypeError
+        elif case == "deep_nesting":
+            nested: Any = "leaf"
+            for _ in range(1500):
+                nested = {"n": nested}
+            bad_args = nested
+            expected_exc = RecursionError
+        elif case == "unserializable_val":
+            bad_args = {"bad": object()}
+            expected_exc = TypeError
+        else:
+            bad_args = {"ok": "val"}
+            extra_calls = (models.ToolCall("tc3", object(), {}),)  # type: ignore[arg-type]
+            expected_tool_names = ["get_values", "calculate", "<object>"]
+            expected_exc = TypeError
+
+        bad_reply = models.ModelReply(
+            text="calling tool",
+            tool_calls=(
+                models.ToolCall("tc1", "get_values", bad_args),
+                models.ToolCall("tc2", "calculate", {"expression": "1+1"}),
+                *extra_calls,
+            ),
+            usage=models.Usage(input_tokens=120, output_tokens=35),
+        )
+        model = models.ScriptedModel([bad_reply], name="p6-model")
+
+        with pytest.raises(expected_exc):
+            agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name=f"p6-{case}",
+                prompt_path=ws["prompt"],
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(step_s=0.05),
+                git_info_fn=_fake_git_info,
+            )
+
+        run_dir = ws["root"] / "runs" / f"p6-{case}"
+        events = [
+            agent._strict_json_loads(line)
+            for line in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(events) == 1
+        ev = events[0]
+        assert ev["kind"] == "error"
+        assert ev["question_id"] == "q1"
+        assert ev["step"] == 1
+        assert ev["ms"] == 50
+        assert ev["input_tokens"] == 120
+        assert ev["output_tokens"] == 35
+        assert ev["content"]["where"] == "model"
+        assert ev["content"]["type"] == expected_exc.__name__
+        assert ev["content"]["tool_calls"] == expected_tool_names
+        assert isinstance(ev["content"]["error"], str) and ev["content"]["error"]
+
+        meta_after_err = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        assert meta_after_err["finished_utc"] is None
+        assert meta_after_err["steps"] == 0
+        assert meta_after_err["answered"] == 0
+        assert meta_after_err["input_tokens"] == 120
+        assert meta_after_err["output_tokens"] == 35
+
+        # Run can be resumed cleanly afterwards and tokens from the error event are preserved
+        meta_resumed = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel(
+                [models.ModelReply(text="recovered", tool_calls=(), usage=models.Usage(80, 15))],
+                name="p6-model",
+            ),
+            split="dev",
+            store_path=ws["store"],
+            name=f"p6-{case}",
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_resumed["answered"] == 1
+        assert meta_resumed["steps"] == 1
+        assert meta_resumed["input_tokens"] == 200
+        assert meta_resumed["output_tokens"] == 50
+        assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": "recovered"}]

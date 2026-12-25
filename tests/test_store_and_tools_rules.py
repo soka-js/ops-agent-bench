@@ -539,3 +539,25 @@ def test_calculate_precision_and_limits(expression: str, expected: str) -> None:
 def test_calculate_refuses_what_does_not_fit(expression: str) -> None:
     with pytest.raises(tools.ToolError):
         tools.calculate_expression(expression)
+
+
+
+def test_p1_extra_non_string_argument_names_never_call_str_and_report_type(
+    ties: tools.Toolbox,
+) -> None:
+    class UnstringableKey:
+        def __str__(self) -> str:
+            raise AssertionError("__str__ must not be called on non-string argument names")
+
+    with pytest.raises(tools.ToolError) as exc_big:
+        ties.call("calculate", {"expression": "1", 10**5000: 2})
+    assert "<int>" in str(exc_big.value)
+
+    with pytest.raises(tools.ToolError) as exc_obj:
+        ties.call("calculate", {"expression": "1", UnstringableKey(): 2})
+    assert "<UnstringableKey>" in str(exc_obj.value)
+
+    with pytest.raises(tools.ToolError) as exc_mix:
+        ties.call("calculate", {"expression": "1", "extra_name": 1, None: 2})
+    assert "extra_name" in str(exc_mix.value)
+    assert "<NoneType>" in str(exc_mix.value)
