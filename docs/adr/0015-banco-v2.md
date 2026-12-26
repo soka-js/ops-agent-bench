@@ -27,6 +27,10 @@ Medido el mismo día en la segunda versión, ya con los tres grupos de V13:
 - Al reescribir esas 5, Gemini agregó "2022 annual filing", que el encargo no pide. Ningún programa lo notó.
 - Las descritas se parecen entre sí: las 12 que hablan del activo dicen "everything ... owned".
 
+Medido el mismo día en la tercera versión, con V14 a V16: las 60 pasaron a la primera el texto y los dos lectores, y en un
+control cada lector notó 12 de 12 preguntas dañadas y no marcó ninguna de 12 intactas. Los dos eran el mismo modelo y sus
+lecturas de las 60 son idénticas.
+
 ## Decisión
 - **V1. Dos bloques.** `R`, redacción: los mismos datos y respuestas de `v1`, con otras palabras; 200 de examen y
   40 de ajuste. `D`, difíciles: 100 de examen y 20 de ajuste. `v1` queda intacto, como control.
@@ -81,6 +85,11 @@ Medido el mismo día en la segunda versión, ya con los tres grupos de V13:
 - **V15. La presentación no se nombra** si el encargo no lo hace. Un programa lo revisa. Al lector se le dice que no es una
   duda si la presentación de 2025 trae o no esa fecha: eso lo decide quien contesta.
 - **V16. Dos lectores.** Cada pregunta la leen dos lectores que no se ven entre sí. Pasa si ninguno marca nada.
+  En el examen son dos modelos distintos, ninguno de Google, si el segundo pasa antes el mismo control.
+- **V17. El examen se escribe a ciegas.** Quien dirige solo ve ids, códigos y conteos, nunca una pregunta, una empresa ni el
+  texto de una duda. Se escribe en cinco conversaciones de 60. Entre las preguntas que leen los lectores van 20 de ajuste, 10
+  de ellas dañadas, para medir si leyeron con atención el examen mismo. Las copias que queden no se borran: se tratan como
+  `exam/`, y nadie las abre.
 
 ## Alternativa
 - **V1.** Una sola mezcla, sin separar qué falla por la redacción y qué por la dificultad.
@@ -91,6 +100,8 @@ Medido el mismo día en la segunda versión, ya con los tres grupos de V13:
 - **V10.** Poner cada definición dentro de la pregunta, como en `v1`: textos largos y parecidos entre sí.
 - **V8.** No tocar `lexical`. Sería competir contra un rival preparado para otro examen.
 - **V14.** Que quien escribe elija el sinónimo. En la segunda versión, 8 de 20 no salen en la lista.
+- **V17.** Leer el examen antes de congelarlo. Encontraría errores que los programas no notan, pero quien lo lea ya no podría
+  ajustar el agente ni la línea base.
 - **V16.** Un solo lector, como en las dos primeras versiones: uno marcó una duda que otro dejó pasar.
 - **V13.** Dejar las instrucciones como estaban. La línea base ajustada podría quedar tan alta que un agente casi no
   tendría cómo superarla.
@@ -114,4 +125,5 @@ Medido el mismo día en la segunda versión, ya con los tres grupos de V13:
 ## Estado
 aprobada 2026-12-25. V10 a V12 se agregaron ese mismo día, antes de escribir la primera pregunta. V13 se aprobó también
 ese día, después de leer la primera versión de las 60 de ajuste y antes de correr un agente. V14 a V16
-salieron de la segunda versión, también antes de correr un agente.
+salieron de la segunda versión, también antes de correr un agente. V17 y los dos modelos de V16 se agregaron antes de
+escribir el examen.
