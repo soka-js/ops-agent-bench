@@ -711,3 +711,13 @@ ids = [
   "02cc47fbb9",  # check_questions_v2.py load_briefs: other text | "briefs" -> 'briefs~'
   "16e89cff81",  # check_questions_v2.py _build_parser: other text | "Briefs JSONL file" -> 'Briefs JSONL file~'
 ]
+
+[[accepted]]
+reason = "Order inside FILING_TERMS has no effect on behavior, because it is only scanned with any() checks."
+ids = [
+  "5d8a1b8218",  # check_questions_v2.py module: swap order | "filing", "annual report" -> "annual report", "filing"
+  "abd9390c02",  # check_questions_v2.py module: swap order | "annual report", "annual statement" -> "annual statement", "annual report"
+  "53f821f23e",  # check_questions_v2.py module: swap order | "annual statement", "financial statement" -> "financial statement", "annual statement"
+  "af358f147e",  # check_questions_v2.py module: swap order | "financial statement", "10 k" -> "10 k", "financial statement"
+  "bf165a5564",  # check_questions_v2.py module: swap order | "10 k", "dfp" -> "dfp", "10 k"
+]

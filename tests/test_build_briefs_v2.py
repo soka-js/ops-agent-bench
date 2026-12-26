@@ -31,7 +31,7 @@ EXPECTED_WORDS: list[tuple[str, str]] = [
     ("usual", "Use one of the usual names of the figure."),
     (
         "other_name",
-        "Use none of the usual names of the figure. Use another name that finance people accept for exactly the same figure.",
+        "Use none of the usual names of the figure. Use one of its other names.",
     ),
     (
         "described",

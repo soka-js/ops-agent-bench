@@ -253,7 +253,7 @@ def test_text_clean_questions_exit_0_and_empty_out(
     questions = [
         {
             "id": "q-001",
-            "question": "Between fidus investment corp and lupo s.a., which grew assets faster in 2025?",
+            "question": "Between fidus investment corp and lupo s.a., which had higher balance sheet growth in 2025?",
         },
         {
             "id": "q-002",
@@ -274,7 +274,7 @@ def test_text_clean_questions_exit_0_and_empty_out(
     captured = capsys.readouterr()
     assert captured.out == "OK  checked 2: 0 problems\n"
     assert captured.err == ""
-    for forbidden in ("CIELO", "cielo", "FIDUS", "fidus", "LUPO", "lupo", "grew assets", "Please pull"):
+    for forbidden in ("CIELO", "cielo", "FIDUS", "fidus", "LUPO", "lupo", "balance sheet", "Please pull"):
         assert forbidden not in captured.out
 
 
@@ -564,14 +564,17 @@ def test_text_code_phrase_detects_every_forbidden_phrase(
     rc, probs, _ = _run_text(
         tmp_path,
         [spec],
-        [{"id": "q-p", "question": f"Check ALPHA CORP for 2025, {styled_phrase}, thanks."}],
+        [{"id": "q-p", "question": f"Check ALPHA CORP 2025 balance sheet total, {styled_phrase}, thanks."}],
         words_by_id={"q-p": "other_name"},
     )
     assert rc == 1
-    # Note: "answer with the CIK/CNPJ" in block D also triggers company_id because of word cik/cnpj
-    assert "phrase" in probs[0]["codes"]
-    if "cik" not in phrase.lower() and "cnpj" not in phrase.lower():
-        assert probs == [{"id": "q-p", "codes": ["phrase"]}]
+    expected_codes = ["phrase"]
+    lower_phrase = phrase.lower()
+    if "cik" in lower_phrase or "cnpj" in lower_phrase:
+        expected_codes.append("company_id")
+    if "filing" in lower_phrase or "annual statement" in lower_phrase:
+        expected_codes.append("filing")
+    assert probs == [{"id": "q-p", "codes": sorted(expected_codes)}]
 
 
 def test_text_code_phrase_cik_cnpj_alone_in_block_r(tmp_path: Path) -> None:
@@ -640,14 +643,14 @@ def test_text_code_length_exact_boundaries_on_mask(tmp_path: Path) -> None:
         block="R",
         companies=[{"source": "sec", "company_id": "987654321", "name": "ALPHA CORP"}],
     )
-    # Mask: "# (#) assets in 2025 aaaa" -> len 25; with 1 char less -> 24
+    # Mask: "# (#) owned in 2025 aaaaa" -> len 25; with 1 char less -> 24
     sub_r25 = tmp_path / "len_r25"
     sub_r25.mkdir()
     rc_r25, probs_r25, _ = _run_text(
         sub_r25,
         [spec_r],
-        [{"id": "q-len-r", "question": "ALPHA CORP (987654321) assets in 2025 aaaa"}],
-        words_by_id={"q-len-r": "other_name"},
+        [{"id": "q-len-r", "question": "ALPHA CORP (987654321) owned in 2025 aaaaa"}],
+        words_by_id={"q-len-r": "described"},
     )
     assert rc_r25 == 0 and probs_r25 == []
 
@@ -656,20 +659,20 @@ def test_text_code_length_exact_boundaries_on_mask(tmp_path: Path) -> None:
     rc_r24, probs_r24, _ = _run_text(
         sub_r24,
         [spec_r],
-        [{"id": "q-len-r", "question": "ALPHA CORP (987654321) assets in 2025 aaa"}],
-        words_by_id={"q-len-r": "other_name"},
+        [{"id": "q-len-r", "question": "ALPHA CORP (987654321) owned in 2025 aaaa"}],
+        words_by_id={"q-len-r": "described"},
     )
     assert rc_r24 == 1 and probs_r24 == [{"id": "q-len-r", "codes": ["length"]}]
 
     sub_r600 = tmp_path / "len_r600"
     sub_r600.mkdir()
-    base_r = "ALPHA CORP (987654321) assets in 2025 "
-    base_r_mask_len = len("# (#) assets in 2025 ")
+    base_r = "ALPHA CORP (987654321) owned in 2025 "
+    base_r_mask_len = len("# (#) owned in 2025 ")
     rc_r600, probs_r600, _ = _run_text(
         sub_r600,
         [spec_r],
         [{"id": "q-len-r", "question": base_r + ("a" * (600 - base_r_mask_len))}],
-        words_by_id={"q-len-r": "other_name"},
+        words_by_id={"q-len-r": "described"},
     )
     assert rc_r600 == 0 and probs_r600 == []
 
@@ -699,7 +702,7 @@ def test_text_code_skeleton_alone(tmp_path: Path) -> None:
     questions = [
         {"id": "q-1", "question": "Look up total assets of ALPHA CORP at 31 December 2025."},
         {"id": "q-2", "question": "Look up total assets of BETA INC at 5 December 2024."},
-        {"id": "q-3", "question": "Could you check the 2025 equity balance for GAMMA LLC today?"},
+        {"id": "q-3", "question": "Could you check the 2025 balance sheet total for GAMMA LLC today?"},
     ]
     rc, probs, _ = _run_text(tmp_path, specs, questions, words_by_id={"q-3": "other_name"})
     assert rc == 1
@@ -726,7 +729,7 @@ def test_text_code_start_exact_boundaries_small_89_and_90(tmp_path: Path) -> Non
             tag = f"{chr(97 + (i // 26))}{chr(97 + (i % 26))}"
             if i < shared_count:
                 # Same first 5 words on skeleton ("please pull the 0 balance"), distinct non-digit tail
-                qtext = f"Please pull the 2025 balance sheet figure tag-{tag} for CO {i} INC."
+                qtext = f"Please pull the 2025 balance sheet total tag-{tag} for CO {i} INC."
             else:
                 qtext = f"Opening-{tag} distinct wording checks 2025 total assets for CO {i} INC."
             questions.append({"id": f"q-{i:03d}", "question": qtext})
@@ -799,8 +802,8 @@ def test_text_combined_codes_sorted_alphabetically_and_ids_sorted_and_screen_cle
         _make_spec("q-b", block="D", date="2025-06-30", companies=[{"source": "sec", "company_id": "12345", "name": "SECRET BETA CORP"}]),
         _make_spec("q-a", block="R", date="2025-06-30", companies=[{"source": "sec", "company_id": "99999", "name": "SECRET ALPHA CORP"}]),
     ]
-    # q-a: short (<25), missing name, missing company_id, missing year, missing month, forbidden phrase "defined as"
-    # q-b: has company_id in D, iso_date, missing month, missing name
+    # q-a: short (<25), missing name, missing company_id, missing year, missing month, forbidden phrase "defined as", missing other_name
+    # q-b: has company_id in D, iso_date, missing month, missing name, missing other_name
     questions = [
         {"id": "q-b", "question": "Check 12345 assets on 2025-06-30 please."},
         {"id": "q-a", "question": "Defined as short."},
@@ -813,15 +816,15 @@ def test_text_combined_codes_sorted_alphabetically_and_ids_sorted_and_screen_cle
     )
     assert rc == 1
     assert probs == [
-        {"id": "q-a", "codes": ["company_id", "length", "month", "name", "phrase", "year"]},
-        {"id": "q-b", "codes": ["company_id", "iso_date", "month", "name"]},
+        {"id": "q-a", "codes": ["company_id", "length", "month", "name", "phrase", "words", "year"]},
+        {"id": "q-b", "codes": ["company_id", "iso_date", "month", "name", "words"]},
     ]
     captured = capsys.readouterr()
     assert captured.err == ""
     assert captured.out == (
         "PROBLEMS  2/2\n"
-        "  q-a: company_id, length, month, name, phrase, year\n"
-        "  q-b: company_id, iso_date, month, name\n"
+        "  q-a: company_id, length, month, name, phrase, words, year\n"
+        "  q-b: company_id, iso_date, month, name, words\n"
     )
     for forbidden in ("SECRET", "Defined as", "Check 12345", "assets"):
         assert forbidden not in captured.out
@@ -1707,14 +1710,14 @@ def test_start_and_month_use_mask_not_raw_text(tmp_path: Path) -> None:
     ]
     qs_ok = [
         {"id": "s-1", "question": "GLOBAL ASSET MANAGEMENT CORP ALPHA reports total assets for 2025."},
-        {"id": "s-2", "question": "GLOBAL ASSET MANAGEMENT CORP BETA shows total cash in 2025."},
-        {"id": "s-3", "question": "GLOBAL ASSET MANAGEMENT CORP GAMMA lists equity balances for 2025."},
+        {"id": "s-2", "question": "GLOBAL ASSET MANAGEMENT CORP BETA shows balance sheet total in 2025."},
+        {"id": "s-3", "question": "GLOBAL ASSET MANAGEMENT CORP GAMMA lists everything owned in 2025."},
     ]
     rc_ok, probs_ok, _ = _run_text(
         sub_ok,
         specs_ok,
         qs_ok,
-        words_by_id={"s-1": "usual", "s-2": "other_name", "s-3": "other_name"},
+        words_by_id={"s-1": "usual", "s-2": "other_name", "s-3": "described"},
     )
     assert rc_ok == 0 and probs_ok == []
 
@@ -1854,6 +1857,39 @@ EXPECTED_USUAL_BY_METRIC: dict[str, tuple[str, ...]] = {
     "net_margin": ("net margin",),
 }
 
+EXPECTED_OTHER_BY_METRIC: dict[str, tuple[str, ...]] = {
+    "total_assets": ("balance sheet total",),
+    "total_assets_prev": ("balance sheet total",),
+    "current_assets": ("short term assets",),
+    "current_liabilities": ("short term liabilities",),
+    "equity": ("net worth", "shareholders funds"),
+    "cash": ("cash and equivalents",),
+    "net_income": ("net profit", "net earnings", "net loss", "bottom line"),
+    "revenue": ("net sales", "turnover"),
+    "operating_cash_flow": ("cash flow from operations", "cash from operations"),
+    "current_ratio": ("working capital ratio", "current assets to current liabilities"),
+    "return_on_assets": (
+        "net income to assets",
+        "net income to total assets",
+        "net profit to assets",
+        "net profit to total assets",
+    ),
+    "equity_ratio": (
+        "equity to assets",
+        "equity to total assets",
+        "net worth to assets",
+        "net worth to total assets",
+    ),
+    "asset_growth": (
+        "balance sheet growth",
+        "balance sheet total growth",
+        "growth in balance sheet total",
+        "growth in the balance sheet total",
+        "growth of the balance sheet total",
+    ),
+    "net_margin": ("net profit margin",),
+}
+
 ALL_DESCRIBED_TERMS: tuple[str, ...] = (
     "asset",
     "liability",
@@ -1872,6 +1908,15 @@ ALL_DESCRIBED_TERMS: tuple[str, ...] = (
     "roa",
 )
 
+ALL_FILING_TERMS: tuple[str, ...] = (
+    "filing",
+    "annual report",
+    "annual statement",
+    "financial statement",
+    "10 k",
+    "dfp",
+)
+
 
 @pytest.mark.parametrize(
     "metric,usual_name",
@@ -1887,11 +1932,8 @@ def test_words_each_group_with_every_metric_and_usual_name(
     spec = _make_spec("q-w", block="D", metric=metric)
     q_with_usual = f"For ALPHA CORP in 2025, please report the {usual_name} figure."
     q_everyday = "For ALPHA CORP in 2025, how much money did the business own in total?"
-    # Alternative finance wording that uses a finance term ('working capital ratio' / 'solvency')
-    # without using any usual name of this metric: valid for other_name, invalid for described.
-    q_other_finance = (
-        "For ALPHA CORP in 2025, please report the solvency measure from the filing."
-    )
+    other_name = EXPECTED_OTHER_BY_METRIC[metric][0]
+    q_with_other = f"For ALPHA CORP in 2025, please report the {other_name} figure."
 
     # 1. usual: passes with usual_name, fails without it
     sub_u_ok = tmp_path / "u_ok"
@@ -1908,7 +1950,7 @@ def test_words_each_group_with_every_metric_and_usual_name(
     )
     assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
 
-    # 2. other_name: fails with usual_name, passes with non-usual finance wording
+    # 2. other_name: fails with usual_name, fails without any other_name, passes with listed other_name
     sub_o_bad = tmp_path / "o_bad"
     sub_o_bad.mkdir()
     rc, probs, _ = _run_text(
@@ -1919,18 +1961,28 @@ def test_words_each_group_with_every_metric_and_usual_name(
     )
     assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
 
+    sub_o_missing = tmp_path / "o_missing"
+    sub_o_missing.mkdir()
+    rc, probs, _ = _run_text(
+        sub_o_missing,
+        [spec],
+        [{"id": "q-w", "question": q_everyday}],
+        words_by_id={"q-w": "other_name"},
+    )
+    assert rc == 1 and probs == [{"id": "q-w", "codes": ["words"]}]
+
     sub_o_ok = tmp_path / "o_ok"
     sub_o_ok.mkdir()
     rc, probs, _ = _run_text(
         sub_o_ok,
         [spec],
-        [{"id": "q-w", "question": q_other_finance}],
+        [{"id": "q-w", "question": q_with_other}],
         words_by_id={"q-w": "other_name"},
     )
     assert rc == 0 and probs == []
 
     # 3. described: fails with usual_name (including cash which has no term from DESCRIBED_TERMS),
-    # fails with finance term, passes with everyday wording
+    # passes with everyday wording
     sub_d_bad_usual = tmp_path / "d_bad_usual"
     sub_d_bad_usual.mkdir()
     rc, probs, _ = _run_text(
@@ -1952,6 +2004,112 @@ def test_words_each_group_with_every_metric_and_usual_name(
     assert rc == 0 and probs == []
 
 
+@pytest.mark.parametrize(
+    "metric,other_name",
+    [
+        (metric, name)
+        for metric, names in EXPECTED_OTHER_BY_METRIC.items()
+        for name in names
+    ],
+)
+def test_words_each_metric_with_every_other_name(
+    tmp_path: Path, metric: str, other_name: str
+) -> None:
+    spec = _make_spec("q-on", block="D", metric=metric)
+    q_other = f"For ALPHA CORP in 2025, please report the {other_name} figure."
+    usual_name = EXPECTED_USUAL_BY_METRIC[metric][0]
+    q_both = f"For ALPHA CORP in 2025, report {usual_name} (also called {other_name})."
+
+    # other_name passes when using any of its listed other names alone
+    sub_o_ok = tmp_path / "o_ok"
+    sub_o_ok.mkdir()
+    rc, probs, _ = _run_text(
+        sub_o_ok,
+        [spec],
+        [{"id": "q-on", "question": q_other}],
+        words_by_id={"q-on": "other_name"},
+    )
+    assert rc == 0 and probs == []
+
+    # other_name fails when a usual name appears alongside the other name
+    sub_o_both = tmp_path / "o_both"
+    sub_o_both.mkdir()
+    rc, probs, _ = _run_text(
+        sub_o_both,
+        [spec],
+        [{"id": "q-on", "question": q_both}],
+        words_by_id={"q-on": "other_name"},
+    )
+    assert rc == 1 and probs == [{"id": "q-on", "codes": ["words"]}]
+
+    # usual fails when only an other_name appears
+    sub_u_bad = tmp_path / "u_bad"
+    sub_u_bad.mkdir()
+    rc, probs, _ = _run_text(
+        sub_u_bad,
+        [spec],
+        [{"id": "q-on", "question": q_other}],
+        words_by_id={"q-on": "usual"},
+    )
+    assert rc == 1 and probs == [{"id": "q-on", "codes": ["words"]}]
+
+    # described fails when any other_name appears (including ones with no DESCRIBED_TERMS)
+    sub_d_bad = tmp_path / "d_bad"
+    sub_d_bad.mkdir()
+    rc, probs, _ = _run_text(
+        sub_d_bad,
+        [spec],
+        [{"id": "q-on", "question": q_other}],
+        words_by_id={"q-on": "described"},
+    )
+    assert rc == 1 and probs == [{"id": "q-on", "codes": ["words"]}]
+
+
+def test_words_other_name_hyphens_apostrophes_plurals_and_return_on_total_assets(
+    tmp_path: Path,
+) -> None:
+    # Hyphens, straight/curly apostrophes, and plurals match in other_name and fail in described
+    valid_other_cases = [
+        ("hyphen_short_term_assets", "current_assets", "Report 2025 short-term assets for ALPHA CORP."),
+        ("hyphen_short_term_liab", "current_liabilities", "Report 2025 short-term liabilities for ALPHA CORP."),
+        ("straight_apostrophe", "equity", "What were ALPHA CORP shareholders' funds in 2025?"),
+        ("curly_apostrophe", "equity", "What were ALPHA CORP shareholders\u2019 funds in 2025?"),
+        ("hyphen_equity_to_assets", "equity_ratio", "Check ALPHA CORP equity-to-assets in 2025."),
+        ("plural_balance_sheet_total", "total_assets", "Compare 2025 balance sheet totals for ALPHA CORP."),
+        ("plural_working_capital_ratio", "current_ratio", "Compare 2025 working capital ratios for ALPHA CORP."),
+        ("plural_bottom_line", "net_income", "Compare 2025 bottom lines for ALPHA CORP."),
+        ("plural_turnover", "revenue", "Compare 2025 turnovers for ALPHA CORP."),
+        ("plural_net_profit_margin", "net_margin", "Compare 2025 net profit margins for ALPHA CORP."),
+        ("plural_balance_sheet_growth", "asset_growth", "Compare 2025 balance sheet growths for ALPHA CORP."),
+    ]
+    for label, metric, qtext in valid_other_cases:
+        spec = _make_spec("q-var", block="D", metric=metric)
+        sub_o = tmp_path / f"{label}_o"
+        sub_o.mkdir()
+        rc_o, probs_o, _ = _run_text(
+            sub_o, [spec], [{"id": "q-var", "question": qtext}], words_by_id={"q-var": "other_name"}
+        )
+        assert rc_o == 0 and probs_o == [], label
+
+        sub_d = tmp_path / f"{label}_d"
+        sub_d.mkdir()
+        rc_d, probs_d, _ = _run_text(
+            sub_d, [spec], [{"id": "q-var", "question": qtext}], words_by_id={"q-var": "described"}
+        )
+        assert rc_d == 1 and probs_d == [{"id": "q-var", "codes": ["words"]}], label
+
+    # "return on total assets" must NOT count as usual or other_name for return_on_assets (and fails described)
+    spec_roa = _make_spec("q-roa", block="D", metric="return_on_assets")
+    q_rota = "What was the 2025 return on total assets for ALPHA CORP?"
+    for group in ("usual", "other_name", "described"):
+        sub = tmp_path / f"rota_{group}"
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub, [spec_roa], [{"id": "q-roa", "question": q_rota}], words_by_id={"q-roa": group}
+        )
+        assert rc == 1 and probs == [{"id": "q-roa", "codes": ["words"]}], group
+
+
 def test_words_two_figures_one_named_across_all_groups(tmp_path: Path) -> None:
     spec = _make_spec(
         "q-two",
@@ -1964,20 +2122,34 @@ def test_words_two_figures_one_named_across_all_groups(tmp_path: Path) -> None:
     q_both = "Find ALPHA CORP with the largest cash and cash equivalents in 2025, then give its current ratio."
     q_only_metric = "Find ALPHA CORP with the largest bank balance in 2025, then give its current ratio."
     q_only_first = "Find ALPHA CORP with the largest cash and cash equivalents in 2025, then give its quick coverage."
+    q_both_other = "Find ALPHA CORP with the largest cash and equivalents in 2025, then give its working capital ratio."
+    q_only_metric_other = "Find ALPHA CORP with the largest bank balance in 2025, then give its working capital ratio."
+    q_only_first_other = "Find ALPHA CORP with the largest cash and equivalents in 2025, then give its quick coverage."
+    q_usual_and_other = "Find ALPHA CORP with the largest cash and cash equivalents in 2025, then give its working capital ratio."
+    q_other_and_usual = "Find ALPHA CORP with the largest cash and equivalents in 2025, then give its current ratio."
     q_neither = "Find ALPHA CORP with the largest bank balance in 2025, then give what it can pay soon."
 
     cases = [
         ("usual_both", "usual", q_both, 0),
         ("usual_only_metric", "usual", q_only_metric, 1),
         ("usual_only_first", "usual", q_only_first, 1),
+        ("usual_both_other", "usual", q_both_other, 1),
         ("usual_neither", "usual", q_neither, 1),
-        ("other_both", "other_name", q_both, 1),
-        ("other_only_metric", "other_name", q_only_metric, 1),
-        ("other_only_first", "other_name", q_only_first, 1),
-        ("other_neither", "other_name", q_neither, 0),
-        ("desc_both", "described", q_both, 1),
-        ("desc_only_metric", "described", q_only_metric, 1),
-        ("desc_only_first", "described", q_only_first, 1),
+        ("other_both_usual", "other_name", q_both, 1),
+        ("other_only_metric_usual", "other_name", q_only_metric, 1),
+        ("other_only_first_usual", "other_name", q_only_first, 1),
+        ("other_both_other", "other_name", q_both_other, 0),
+        ("other_only_metric_other", "other_name", q_only_metric_other, 1),
+        ("other_only_first_other", "other_name", q_only_first_other, 1),
+        ("other_usual_and_other", "other_name", q_usual_and_other, 1),
+        ("other_other_and_usual", "other_name", q_other_and_usual, 1),
+        ("other_neither", "other_name", q_neither, 1),
+        ("desc_both_usual", "described", q_both, 1),
+        ("desc_only_metric_usual", "described", q_only_metric, 1),
+        ("desc_only_first_usual", "described", q_only_first, 1),
+        ("desc_both_other", "described", q_both_other, 1),
+        ("desc_only_metric_other", "described", q_only_metric_other, 1),
+        ("desc_only_first_other", "described", q_only_first_other, 1),
         ("desc_neither", "described", q_neither, 0),
     ]
     for label, group, qtext, expected_rc in cases:
@@ -2013,21 +2185,49 @@ def test_words_usual_name_and_term_inside_company_name_are_masked(tmp_path: Path
     )
     assert rc_u == 1 and probs_u == [{"id": "q-co", "codes": ["words"]}]
 
-    # other_name: "total assets" only inside company name -> passes!
+    # other_name: "total assets" inside company name does not trigger usual violation when other_name is present
     sub_o = tmp_path / "o"
     sub_o.mkdir()
+    q_o = "What was the 2025 balance sheet total of TOTAL ASSETS EQUITY CORP?"
     rc_o, probs_o, _ = _run_text(
-        sub_o, [spec], [{"id": "q-co", "question": qtext}], words_by_id={"q-co": "other_name"}
+        sub_o, [spec], [{"id": "q-co", "question": q_o}], words_by_id={"q-co": "other_name"}
     )
     assert rc_o == 0 and probs_o == []
 
-    # described: "asset" and "equity" only inside company name -> passes!
+    # other_name: other_name only inside company name does NOT count -> fails words!
+    spec_o_co = _make_spec(
+        "q-co-o",
+        block="D",
+        metric="total_assets",
+        companies=[{"source": "sec", "company_id": "123", "name": "BALANCE SHEET TOTAL CORP"}],
+    )
+    sub_o_fail = tmp_path / "o_fail"
+    sub_o_fail.mkdir()
+    rc_of, probs_of, _ = _run_text(
+        sub_o_fail,
+        [spec_o_co],
+        [{"id": "q-co-o", "question": "How much did BALANCE SHEET TOTAL CORP own in 2025?"}],
+        words_by_id={"q-co-o": "other_name"},
+    )
+    assert rc_of == 1 and probs_of == [{"id": "q-co-o", "codes": ["words"]}]
+
+    # described: "asset", "equity", and other_name only inside company name -> passes!
     sub_d = tmp_path / "d"
     sub_d.mkdir()
     rc_d, probs_d, _ = _run_text(
         sub_d, [spec], [{"id": "q-co", "question": qtext}], words_by_id={"q-co": "described"}
     )
     assert rc_d == 0 and probs_d == []
+
+    sub_d_o = tmp_path / "d_o"
+    sub_d_o.mkdir()
+    rc_do, probs_do, _ = _run_text(
+        sub_d_o,
+        [spec_o_co],
+        [{"id": "q-co-o", "question": "How much did BALANCE SHEET TOTAL CORP own in 2025?"}],
+        words_by_id={"q-co-o": "described"},
+    )
+    assert rc_do == 0 and probs_do == []
 
 
 def test_words_plurals_hyphens_underscores_newlines_and_case(tmp_path: Path) -> None:
@@ -2337,38 +2537,50 @@ def test_text_briefs_missing_id_non_utf8_dir_empty_id_and_unknown_spec_metrics(
         check_questions_v2.load_specs(bad_fm_type)
 
 
-def test_usual_names_and_terms_match_v2_writer_prompt() -> None:
-    prompt_text = (REPO / "prompts" / "v2_writer.md").read_text(encoding="utf-8")
+def _normalize_prompt_name(raw: str) -> str:
+    return check_questions_v2.NON_ALNUM_RE.sub(" ", raw.strip().casefold()).strip()
 
-    # Parse markdown table: | Figure in the brief | Usual names |
-    lines = prompt_text.splitlines()
-    header_idx = lines.index("| Figure in the brief | Usual names |")
-    assert lines[header_idx + 1].strip() == "|---|---|"
-    table_by_figure: dict[str, tuple[str, ...]] = {}
-    for line in lines[header_idx + 2 :]:
+
+def test_usual_names_and_terms_match_v2_writer_prompt() -> None:
+    writer_text = (REPO / "prompts" / "v2_writer.md").read_text(encoding="utf-8")
+
+    # Parse 3-column markdown table: | Figure in the brief | Usual names | Other names |
+    writer_lines = writer_text.splitlines()
+    header_idx = writer_lines.index("| Figure in the brief | Usual names | Other names |")
+    assert writer_lines[header_idx + 1].strip() == "|---|---|---|"
+    usual_by_figure: dict[str, tuple[str, ...]] = {}
+    other_by_figure: dict[str, tuple[str, ...]] = {}
+    for line in writer_lines[header_idx + 2 :]:
         if not line.startswith("|"):
             break
         parts = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        assert len(parts) == 2
-        figure_label, names_raw = parts
-        names = tuple(n.strip().casefold() for n in names_raw.split(","))
-        assert figure_label not in table_by_figure
-        table_by_figure[figure_label] = names
+        assert len(parts) == 3
+        figure_label, usual_raw, other_raw = parts
+        usual_names = tuple(_normalize_prompt_name(n) for n in usual_raw.split(","))
+        other_names = tuple(_normalize_prompt_name(n) for n in other_raw.split(","))
+        assert figure_label not in usual_by_figure
+        usual_by_figure[figure_label] = usual_names
+        other_by_figure[figure_label] = other_names
 
     # Every metric in build_briefs_v2.METRIC_NAMES maps to a row in the table, and vice versa
-    assert set(table_by_figure) == set(build_briefs_v2.METRIC_NAMES.values())
+    assert set(usual_by_figure) == set(build_briefs_v2.METRIC_NAMES.values())
     expected_usual = {
-        metric: table_by_figure[figure_label]
+        metric: usual_by_figure[figure_label]
+        for metric, figure_label in build_briefs_v2.METRIC_NAMES.items()
+    }
+    expected_other = {
+        metric: other_by_figure[figure_label]
         for metric, figure_label in build_briefs_v2.METRIC_NAMES.items()
     }
     assert check_questions_v2.USUAL_NAMES == expected_usual
+    assert check_questions_v2.OTHER_NAMES == expected_other
 
     # Parse terms sentence: "Terms that `described` cannot use, in singular or plural: ... ."
     prefix = "Terms that `described` cannot use, in singular or plural:"
-    start = prompt_text.index(prefix) + len(prefix)
-    end = prompt_text.index(".", start)
-    raw_terms = " ".join(prompt_text[start:end].split())
-    prompt_terms = [t.strip().casefold() for t in raw_terms.split(",")]
+    start = writer_text.index(prefix) + len(prefix)
+    end = writer_text.index(".", start)
+    raw_terms = " ".join(writer_text[start:end].split())
+    prompt_terms = [_normalize_prompt_name(t) for t in raw_terms.split(",")]
     assert len(prompt_terms) == len(set(prompt_terms))
     assert "liability" in prompt_terms
 
@@ -2376,3 +2588,377 @@ def test_usual_names_and_terms_match_v2_writer_prompt() -> None:
     program_terms = check_questions_v2.DESCRIBED_TERMS
     assert len(program_terms) == len(set(program_terms))
     assert set(program_terms) == set(prompt_terms) | {"liabilities"}
+
+    # Parse 2-column table in prompts/v2_reader.md: | Figure | Names |
+    reader_text = (REPO / "prompts" / "v2_reader.md").read_text(encoding="utf-8")
+    reader_lines = reader_text.splitlines()
+    r_header_idx = reader_lines.index("| Figure | Names |")
+    assert reader_lines[r_header_idx + 1].strip() == "|---|---|"
+    reader_table: dict[str, tuple[str, ...]] = {}
+    for line in reader_lines[r_header_idx + 2 :]:
+        if not line.startswith("|"):
+            break
+        parts = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        assert len(parts) == 2
+        metric_cell, names_raw = parts
+        assert metric_cell.startswith("`") and metric_cell.endswith("`")
+        metric_key = metric_cell.strip("`")
+        assert metric_key not in reader_table
+        reader_table[metric_key] = tuple(
+            _normalize_prompt_name(n) for n in names_raw.split(",")
+        )
+
+    expected_reader: dict[str, tuple[str, ...]] = {}
+    for metric in check_questions_v2.USUAL_NAMES:
+        if metric == "total_assets_prev":
+            continue
+        if metric == "asset_growth":
+            assert check_questions_v2.USUAL_NAMES[metric][0] == "total assets"
+            usual_for_reader = ("growth of total assets", *check_questions_v2.USUAL_NAMES[metric][1:])
+        else:
+            usual_for_reader = check_questions_v2.USUAL_NAMES[metric]
+        expected_reader[metric] = usual_for_reader + check_questions_v2.OTHER_NAMES[metric]
+    assert reader_table == expected_reader
+
+
+# ================================================================== FILING CODE (E4)
+
+
+@pytest.mark.parametrize(
+    "label,phrase",
+    [
+        ("filing_sing", "filing"),
+        ("filing_plur", "filings"),
+        ("annual_report_sing", "annual report"),
+        ("annual_report_plur", "annual reports"),
+        ("annual_report_hyphen", "Annual-Report"),
+        ("annual_statement_sing", "annual statement"),
+        ("annual_statement_plur", "annual statements"),
+        ("financial_statement_sing", "financial statement"),
+        ("financial_statement_plur", "financial statements"),
+        ("ten_k_hyphen", "10-K"),
+        ("ten_k_plur", "10-Ks"),
+        ("ten_k_space", "10 k"),
+        ("ten_k_underscore", "10_K"),
+        ("dfp_upper", "DFP"),
+        ("dfp_plur", "DFPs"),
+    ],
+)
+def test_filing_code_triggers_alone_allowed_in_restated_and_masked_in_company_name(
+    tmp_path: Path, label: str, phrase: str
+) -> None:
+    # 1. Triggers alone on non-restated spec
+    spec_dir = _make_spec("q-f", block="D", qtype="direct", metric="total_assets")
+    sub_hit = tmp_path / f"{label}_hit"
+    sub_hit.mkdir()
+    rc_h, probs_h, _ = _run_text(
+        sub_hit,
+        [spec_dir],
+        [{"id": "q-f", "question": f"Check 2025 total assets of ALPHA CORP in the {phrase}."}],
+    )
+    assert rc_h == 1 and probs_h == [{"id": "q-f", "codes": ["filing"]}], label
+
+    # 2. Allowed in restated spec (with both 2024 and 2025)
+    spec_rest = _make_spec(
+        "q-fr",
+        block="D",
+        qtype="restated",
+        source="cvm",
+        metric="total_assets",
+        date="2024-12-31",
+        companies=[{"source": "cvm", "company_id": "12.345.678/0001-90", "name": "ALPHA S.A."}],
+    )
+    sub_rest = tmp_path / f"{label}_rest"
+    sub_rest.mkdir()
+    rc_r, probs_r, _ = _run_text(
+        sub_rest,
+        [spec_rest],
+        [
+            {
+                "id": "q-fr",
+                "question": f"How much did ALPHA S.A. change 2024 total assets in its 2025 {phrase}?",
+            }
+        ],
+    )
+    assert rc_r == 0 and probs_r == [], label
+
+    # 3. Ignored when inside a company name
+    comp_name = f"{phrase.upper()} HOLDINGS CORP"
+    spec_co = _make_spec(
+        "q-fc",
+        block="D",
+        qtype="direct",
+        metric="total_assets",
+        companies=[{"source": "sec", "company_id": "777", "name": comp_name}],
+    )
+    sub_co = tmp_path / f"{label}_co"
+    sub_co.mkdir()
+    rc_c, probs_c, _ = _run_text(
+        sub_co,
+        [spec_co],
+        [{"id": "q-fc", "question": f"What were the 2025 total assets of {comp_name}?"}],
+    )
+    assert rc_c == 0 and probs_c == [], label
+
+
+@pytest.mark.parametrize(
+    "label,qtext",
+    [
+        ("filed", "When ALPHA CORP filed for 2025, what were its total assets?"),
+        ("reporting", "In ALPHA CORP 2025 reporting, what were its total assets?"),
+        ("annual_reporting", "In ALPHA CORP annual reporting for 2025, what were total assets?"),
+        ("financial_reporting", "In ALPHA CORP financial reporting for 2025, what were total assets?"),
+        ("ten_kilo", "Check 10 kilo total assets of ALPHA CORP in 2025."),
+        ("dfpa", "Check DFPA total assets of ALPHA CORP in 2025."),
+    ],
+)
+def test_filing_code_ignores_filed_reporting_and_non_matching_words(
+    tmp_path: Path, label: str, qtext: str
+) -> None:
+    spec = _make_spec("q-nf", block="D", qtype="direct", metric="total_assets")
+    rc, probs, _ = _run_text(tmp_path, [spec], [{"id": "q-nf", "question": qtext}])
+    assert rc == 0 and probs == [], label
+
+
+# ================================================================== P27 REGRESSION TESTS
+
+
+def test_p27_described_terms_checked_on_two_figure_questions(tmp_path: Path) -> None:
+    for qtype in ("two_step", "trap"):
+        spec = _make_spec(
+            f"q-p27-{qtype}",
+            block="D",
+            qtype=qtype,
+            metric="current_ratio",
+            first_metric="cash",
+        )
+        # Neither usual names nor other names of cash/current_ratio appear, only DESCRIBED_TERMS ("solvency")
+        q_bad = (
+            "Find ALPHA CORP with the biggest bank pile in 2025, "
+            "then give its solvency measure."
+        )
+        q_ok = (
+            "Find ALPHA CORP with the biggest bank pile in 2025, "
+            "then tell how well it can pay bills due soon."
+        )
+        sub_bad = tmp_path / f"{qtype}_bad"
+        sub_bad.mkdir()
+        rc_b, probs_b, _ = _run_text(
+            sub_bad,
+            [spec],
+            [{"id": spec["id"], "question": q_bad}],
+            words_by_id={spec["id"]: "described"},
+        )
+        assert rc_b == 1 and probs_b == [{"id": spec["id"], "codes": ["words"]}]
+
+        sub_ok = tmp_path / f"{qtype}_ok"
+        sub_ok.mkdir()
+        rc_o, probs_o, _ = _run_text(
+            sub_ok,
+            [spec],
+            [{"id": spec["id"], "question": q_ok}],
+            words_by_id={spec["id"]: "described"},
+        )
+        assert rc_o == 0 and probs_o == []
+
+
+def test_p27_words_checked_on_count_questions_and_block_r(tmp_path: Path) -> None:
+    # 1. count questions (all three words groups, passing and failing)
+    spec_cnt = _make_spec(
+        "q-cnt",
+        block="D",
+        qtype="count",
+        metric="net_income",
+        condition="negative",
+    )
+    count_cases = [
+        ("cnt_usual_ok", "usual", "How many of ALPHA CORP had negative net income in 2025?", 0),
+        ("cnt_usual_bad", "usual", "How many of ALPHA CORP lost money in 2025?", 1),
+        ("cnt_other_ok", "other_name", "How many of ALPHA CORP had a negative bottom line in 2025?", 0),
+        ("cnt_other_bad_usual", "other_name", "How many of ALPHA CORP had negative net income in 2025?", 1),
+        ("cnt_other_bad_missing", "other_name", "How many of ALPHA CORP lost money in 2025?", 1),
+        ("cnt_desc_ok", "described", "How many of ALPHA CORP ended 2025 in the red?", 0),
+        ("cnt_desc_bad_usual", "described", "How many of ALPHA CORP had negative net income in 2025?", 1),
+        ("cnt_desc_bad_other", "described", "How many of ALPHA CORP had a net loss in 2025?", 1),
+        ("cnt_desc_bad_term", "described", "How many of ALPHA CORP had negative income in 2025?", 1),
+    ]
+    for label, group, qtext, exp_rc in count_cases:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [spec_cnt],
+            [{"id": "q-cnt", "question": qtext}],
+            words_by_id={"q-cnt": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-cnt", "codes": ["words"]}]), label
+
+    # 2. Block R questions (all three words groups, passing and failing)
+    spec_r = _make_spec(
+        "q-blk-r",
+        block="R",
+        qtype="direct",
+        metric="net_income",
+        companies=[{"source": "sec", "company_id": "12345", "name": "ALPHA CORP"}],
+    )
+    block_r_cases = [
+        ("r_usual_ok", "usual", "Give the 2025 net income of ALPHA CORP (CIK 12345).", 0),
+        ("r_usual_bad", "usual", "How much did ALPHA CORP (CIK 12345) make or lose in 2025?", 1),
+        ("r_other_ok", "other_name", "Give the 2025 net profit of ALPHA CORP (CIK 12345).", 0),
+        ("r_other_bad_usual", "other_name", "Give the 2025 net income of ALPHA CORP (CIK 12345).", 1),
+        ("r_other_bad_missing", "other_name", "How much did ALPHA CORP (CIK 12345) make or lose in 2025?", 1),
+        ("r_desc_ok", "described", "How much did ALPHA CORP (CIK 12345) make or lose in 2025?", 0),
+        ("r_desc_bad_usual", "described", "Give the 2025 net income of ALPHA CORP (CIK 12345).", 1),
+        ("r_desc_bad_other", "described", "Give the 2025 bottom line of ALPHA CORP (CIK 12345).", 1),
+        ("r_desc_bad_term", "described", "Give the 2025 solvency score of ALPHA CORP (CIK 12345).", 1),
+    ]
+    for label, group, qtext, exp_rc in block_r_cases:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [spec_r],
+            [{"id": "q-blk-r", "question": qtext}],
+            words_by_id={"q-blk-r": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-blk-r", "codes": ["words"]}]), label
+
+
+def test_p27_plain_matching_boundaries_middle_s_es_accents_digits_and_hash(
+    tmp_path: Path,
+) -> None:
+    # 1. 's' in the middle of a multi-word name does NOT match
+    for label, metric, group, qtext, exp_rc in [
+        ("mid_s_usual", "total_assets", "usual", "Check 2025 totals assets of ALPHA CORP.", 1),
+        ("mid_s_other", "net_income", "other_name", "Check 2025 nets profit of ALPHA CORP.", 1),
+        ("mid_s_desc", "net_income", "described", "Check 2025 nets profit of ALPHA CORP.", 0),
+    ]:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [_make_spec("q-p", block="D", metric=metric)],
+            [{"id": "q-p", "question": qtext}],
+            words_by_id={"q-p": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-p", "codes": ["words"]}]), label
+
+    # 2. Trailing 'es' does NOT match (only optional trailing 's')
+    for label, metric, group, qtext, exp_rc in [
+        ("es_other_loss", "net_income", "other_name", "Check 2025 net losses of ALPHA CORP.", 1),
+        ("es_desc_loss", "net_income", "described", "Check 2025 net losses of ALPHA CORP.", 0),
+        ("es_usual_ratio", "current_ratio", "usual", "Check 2025 current ratioes of ALPHA CORP.", 1),
+        ("es_desc_term", "cash", "described", "Check 2025 margines and roaes of ALPHA CORP.", 0),
+    ]:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [_make_spec("q-p", block="D", metric=metric)],
+            [{"id": "q-p", "question": qtext}],
+            words_by_id={"q-p": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-p", "codes": ["words"]}]), label
+
+    # 3. Accented letters are NOT separators in PLANO
+    for label, metric, group, qtext, exp_rc in [
+        ("accent_usual", "net_income", "usual", "Check 2025 net\u00e9income of ALPHA CORP.", 1),
+        ("accent_desc", "equity", "described", "Check 2025 \u00e9equity and asset\u00e9 of ALPHA CORP.", 0),
+        ("accent_step", "total_assets", "usual", "Check 2025 \u00e9step total assets of ALPHA CORP.", 0),
+    ]:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [_make_spec("q-p", block="D", metric=metric)],
+            [{"id": "q-p", "question": qtext}],
+            words_by_id={"q-p": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-p", "codes": ["words"]}]), label
+
+    # 4. Digits are NOT separators in PLANO
+    for label, metric, group, qtext, exp_rc in [
+        ("digit_usual", "net_income", "usual", "Check 2025 net2income of ALPHA CORP.", 1),
+        ("digit_desc", "cash", "described", "Check 2025 2roa and asset2 of ALPHA CORP.", 0),
+        ("digit_step", "total_assets", "usual", "Check 2025 1step total assets of ALPHA CORP.", 0),
+    ]:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [_make_spec("q-p", block="D", metric=metric)],
+            [{"id": "q-p", "question": qtext}],
+            words_by_id={"q-p": group},
+        )
+        assert rc == exp_rc, label
+        assert probs == ([] if exp_rc == 0 else [{"id": "q-p", "codes": ["words"]}]), label
+
+    # 5. '#' IS a separator in PLANO
+    for label, metric, group, qtext, exp_codes in [
+        ("hash_usual_ok", "total_assets", "usual", "Please check 2025 total#assets of ALPHA CORP.", []),
+        ("hash_desc_bad", "equity", "described", "Please check 2025 #equity of ALPHA CORP.", ["words"]),
+        ("hash_masked_co_adj", "equity", "described", "Please check 2025 ALPHA CORPequity figure.", ["words"]),
+        ("hash_step_bad", "total_assets", "usual", "Please check 2025 #step total assets of ALPHA CORP.", ["steps"]),
+    ]:
+        sub = tmp_path / label
+        sub.mkdir()
+        rc, probs, _ = _run_text(
+            sub,
+            [_make_spec("q-p", block="D", metric=metric)],
+            [{"id": "q-p", "question": qtext}],
+            words_by_id={"q-p": group},
+        )
+        assert rc == (0 if not exp_codes else 1), label
+        assert probs == ([] if not exp_codes else [{"id": "q-p", "codes": exp_codes}]), label
+
+
+@pytest.mark.parametrize(
+    "label,qtext",
+    [
+        ("dash_dot", "Check ALPHA CORP-1. give 2025 total assets."),
+        ("dash_paren", "Check ALPHA CORP-2) give 2025 total assets."),
+        ("dollar_dot", "Over $5. Give 2025 total assets of ALPHA CORP."),
+        ("dollar_paren", "Over $5) Give 2025 total assets of ALPHA CORP."),
+        ("colon_dot", "Tasks:1. give 2025 total assets of ALPHA CORP."),
+        ("colon_paren", "Tasks:2) give 2025 total assets of ALPHA CORP."),
+    ],
+)
+def test_p27_steps_detects_dash_dollar_and_colon_before_numbered_step(
+    tmp_path: Path, label: str, qtext: str
+) -> None:
+    spec = _make_spec("q-sp", block="D", metric="total_assets")
+    rc, probs, _ = _run_text(tmp_path, [spec], [{"id": "q-sp", "question": qtext}])
+    assert rc == 1, label
+    assert probs == [{"id": "q-sp", "codes": ["steps"]}], label
+
+
+def test_p27_reading_does_not_require_spec_metric_in_writer_table(tmp_path: Path) -> None:
+    specs = [
+        _make_spec("r-op", block="D", qtype="direct", metric="operating_income"),
+        _make_spec(
+            "r-two",
+            block="D",
+            qtype="two_step",
+            metric="operating_income",
+            first_metric="gross_profit",
+        ),
+        _make_spec("r-eb", block="D", qtype="direct", metric="ebitda"),
+    ]
+    readings = [
+        _make_reading("r-op", asks="value", metric="operating_income"),
+        _make_reading(
+            "r-two",
+            asks="highest_then_value",
+            metric="operating_income",
+            first_metric="gross_profit",
+        ),
+        _make_reading("r-eb", asks="value", metric="other"),
+    ]
+    rc, probs, _ = _run_reading(tmp_path, specs, readings)
+    assert rc == 1
+    assert probs == [{"id": "r-eb", "codes": ["metric"]}]

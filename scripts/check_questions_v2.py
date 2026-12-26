@@ -99,6 +99,45 @@ USUAL_NAMES: dict[str, tuple[str, ...]] = {
     "net_margin": ("net margin",),
 }
 
+OTHER_NAMES: dict[str, tuple[str, ...]] = {
+    "total_assets": ("balance sheet total",),
+    "total_assets_prev": ("balance sheet total",),
+    "current_assets": ("short term assets",),
+    "current_liabilities": ("short term liabilities",),
+    "equity": ("net worth", "shareholders funds"),
+    "cash": ("cash and equivalents",),
+    "net_income": ("net profit", "net earnings", "net loss", "bottom line"),
+    "revenue": ("net sales", "turnover"),
+    "operating_cash_flow": (
+        "cash flow from operations",
+        "cash from operations",
+    ),
+    "current_ratio": (
+        "working capital ratio",
+        "current assets to current liabilities",
+    ),
+    "return_on_assets": (
+        "net income to assets",
+        "net income to total assets",
+        "net profit to assets",
+        "net profit to total assets",
+    ),
+    "equity_ratio": (
+        "equity to assets",
+        "equity to total assets",
+        "net worth to assets",
+        "net worth to total assets",
+    ),
+    "asset_growth": (
+        "balance sheet growth",
+        "balance sheet total growth",
+        "growth in balance sheet total",
+        "growth in the balance sheet total",
+        "growth of the balance sheet total",
+    ),
+    "net_margin": ("net profit margin",),
+}
+
 DESCRIBED_TERMS: tuple[str, ...] = (
     "asset",
     "liability",
@@ -115,6 +154,15 @@ DESCRIBED_TERMS: tuple[str, ...] = (
     "solvency",
     "leverage",
     "roa",
+)
+
+FILING_TERMS: tuple[str, ...] = (
+    "filing",
+    "annual report",
+    "annual statement",
+    "financial statement",
+    "10 k",
+    "dfp",
 )
 READING_KEYS: frozenset[str] = frozenset(
     {
@@ -482,9 +530,19 @@ def _has_words_problem(
         for name in USUAL_NAMES[fig]
     )
     if words_group == "other_name":
-        return has_usual
-    return has_usual or any(
-        _appears_in_plain(plain_padded, term) for term in DESCRIBED_TERMS
+        return has_usual or any(
+            not any(_appears_in_plain(plain_padded, name) for name in OTHER_NAMES[fig])
+            for fig in figures
+        )
+    has_other = any(
+        _appears_in_plain(plain_padded, name)
+        for fig in figures
+        for name in OTHER_NAMES[fig]
+    )
+    return (
+        has_usual
+        or has_other
+        or any(_appears_in_plain(plain_padded, term) for term in DESCRIBED_TERMS)
     )
 
 
@@ -552,6 +610,10 @@ def _check_single_question_text(
         codes.add("words")
     if _appears_in_plain(plain_padded, "step") or STEP_NUMBER_RE.search(mask) is not None:
         codes.add("steps")
+    if spec.qtype != "restated" and any(
+        _appears_in_plain(plain_padded, term) for term in FILING_TERMS
+    ):
+        codes.add("filing")
 
     skeleton = NUMBER_RE.sub("0", mask)
     return codes, skeleton
