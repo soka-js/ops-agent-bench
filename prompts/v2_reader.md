@@ -6,6 +6,28 @@ anything up. Say what each one asks. The house rules at the end of this text app
 Read only the text of each question. If two readings are possible, or something is missing, say it in `doubt`. Do not guess
 to be helpful: a wrong guess hides a bad question.
 
+Two things are not a doubt:
+
+- **The filing.** The house rules say which one to use, so a question that names none is complete. Whether that filing has the
+  figure, the date or the company is for whoever answers, not for you.
+- **The other names in this table.** Each one means exactly the figure of its row.
+
+| Figure | Names |
+|---|---|
+| `total_assets` | total assets, balance sheet total |
+| `current_assets` | current assets, short-term assets |
+| `current_liabilities` | current liabilities, short-term liabilities |
+| `equity` | equity, net worth, shareholders' funds |
+| `cash` | cash and cash equivalents, cash and equivalents |
+| `net_income` | net income, net profit, net earnings, net loss, bottom line |
+| `operating_cash_flow` | operating cash flow, cash from operating activities, cash flow from operating activities, cash flows from operating activities, cash provided by operating activities, cash flow from operations, cash from operations |
+| `revenue` | revenue, net sales, turnover |
+| `current_ratio` | current ratio, working capital ratio, current assets to current liabilities |
+| `return_on_assets` | return on assets, ROA, net income to assets, net income to total assets, net profit to assets, net profit to total assets |
+| `equity_ratio` | equity ratio, equity to assets, equity to total assets, net worth to assets, net worth to total assets |
+| `asset_growth` | growth of total assets, asset growth, balance sheet growth, balance sheet total growth, growth in balance sheet total, growth in the balance sheet total, growth of the balance sheet total |
+| `net_margin` | net margin, net profit margin |
+
 For each question write one JSON object per line, with exactly these keys:
 
 - `id`

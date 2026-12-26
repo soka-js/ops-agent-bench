@@ -19,6 +19,14 @@ Medido el 2026-12-25 en la primera versión de las 60 preguntas de ajuste, que p
 - Un programa de palabras clave, escrito después de ver las preguntas, entiende qué piden esas 52 y ninguna de las 8.
   Es un techo: recibe los nombres de las empresas y no calcula la respuesta.
 
+Medido el mismo día en la segunda versión, ya con los tres grupos de V13:
+- Aquel programa, sin tocarlo, entiende 19 de 20 con nombre habitual, 1 de 20 con otro nombre y 0 de 20 descritas. Con
+  patrones escritos después de verlas entiende las 60: otra vez es un techo.
+- 52 pasaron a la primera. Las 11 dudas del lector, en dos vueltas, salieron de dos causas: 5 preguntas por una fecha que la
+  presentación de 2025 no trae, y 6 de otros nombres de la razón corriente.
+- Al reescribir esas 5, Gemini agregó "2022 annual filing", que el encargo no pide. Ningún programa lo notó.
+- Las descritas se parecen entre sí: las 12 que hablan del activo dicen "everything ... owned".
+
 ## Decisión
 - **V1. Dos bloques.** `R`, redacción: los mismos datos y respuestas de `v1`, con otras palabras; 200 de examen y
   40 de ajuste. `D`, difíciles: 100 de examen y 20 de ajuste. `v1` queda intacto, como control.
@@ -66,6 +74,13 @@ Medido el 2026-12-25 en la primera versión de las 60 preguntas de ajuste, que p
   Se reparten con la semilla dentro de cada tipo, para que ningún grupo quede con más preguntas fáciles. La tabla de
   nombres habituales y la lista de términos están en `prompts/v2_writer.md`, y un programa revisa que se cumplan. El
   estilo "palabras de todos los días" se cambia por "nota de voz". Los resultados se publican también por grupo.
+- **V14. Otros nombres, de una lista.** `other_name` usa un nombre de la tabla de `prompts/v2_writer.md`, y un programa revisa
+  que esté. Solo entran nombres de uso común que signifiquen exactamente la misma cifra. "Return on total assets" queda
+  fuera: AccountingTools e Investopedia lo calculan con la utilidad antes de intereses e impuestos. El lector recibe la
+  misma tabla.
+- **V15. La presentación no se nombra** si el encargo no lo hace. Un programa lo revisa. Al lector se le dice que no es una
+  duda si la presentación de 2025 trae o no esa fecha: eso lo decide quien contesta.
+- **V16. Dos lectores.** Cada pregunta la leen dos lectores que no se ven entre sí. Pasa si ninguno marca nada.
 
 ## Alternativa
 - **V1.** Una sola mezcla, sin separar qué falla por la redacción y qué por la dificultad.
@@ -75,6 +90,8 @@ Medido el 2026-12-25 en la primera versión de las 60 preguntas de ajuste, que p
 - **V5.** Botar las dudosas.
 - **V10.** Poner cada definición dentro de la pregunta, como en `v1`: textos largos y parecidos entre sí.
 - **V8.** No tocar `lexical`. Sería competir contra un rival preparado para otro examen.
+- **V14.** Que quien escribe elija el sinónimo. En la segunda versión, 8 de 20 no salen en la lista.
+- **V16.** Un solo lector, como en las dos primeras versiones: uno marcó una duda que otro dejó pasar.
 - **V13.** Dejar las instrucciones como estaban. La línea base ajustada podría quedar tan alta que un agente casi no
   tendría cómo superarla.
 
@@ -87,10 +104,14 @@ Medido el 2026-12-25 en la primera versión de las 60 preguntas de ajuste, que p
 - V13 hace el banco más difícil para la línea base, y eso puede favorecer al agente. Por eso los grupos son iguales, el
   resultado se publica por grupo, y se decidió antes de correr cualquier agente. Por grupo, con 100 preguntas, el margen
   es ±9,8 puntos.
+- Quien escribe es una sola IA y describe casi siempre igual. Una línea base ajustada con las 60 puede aprender esas frases y
+  acertar muchas de las descritas del examen. Se declara y no se corrige: prohibir la frase más común solo la cambiaría
+  por otra.
 - Hay que ampliar los dos cálculos, el generador y el calificador. El calificador tiene que seguir dando lo mismo en
   `v1`.
 - El costo de correr al agente no se ha medido. Se mide con las 60 de ajuste antes de gastar en el examen.
 
 ## Estado
 aprobada 2026-12-25. V10 a V12 se agregaron ese mismo día, antes de escribir la primera pregunta. V13 se aprobó también
-ese día, después de leer la primera versión de las 60 de ajuste y antes de correr un agente.
+ese día, después de leer la primera versión de las 60 de ajuste y antes de correr un agente. V14 a V16
+salieron de la segunda versión, también antes de correr un agente.
