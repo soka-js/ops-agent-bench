@@ -106,20 +106,23 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **Por qué no detiene:** ninguno de los dos archivos trae encargos, preguntas ni respuestas. Decidir antes de escribir las de
   examen si se acepta o se corren desde una carpeta que no los cargue.
 
-### P27. Cambios en `words` y `steps` que ninguna prueba nota
-- **Dónde:** `scripts/check_questions_v2.py`. El revisor hizo 16 cambios contra la tarea 21 y las pruebas no notaron 11.
-- **Los que más pesan:** no mirar los términos contables en una pregunta `described` con dos cifras, no revisar `words` en las
-  preguntas `count`, y no revisarlo en el bloque `R`.
-- **Los otros:** la "s" en mitad del nombre, "es" al final, letras con tilde, números o `#` como separadores, `-`, `$` o `:` antes de
-  un paso numerado, y que `reading` exija una métrica de la tabla.
-- **Por qué no detiene:** el código de hoy hace lo correcto en los 11. Falta la prueba que lo cuide si alguien lo cambia.
+### P28. Formas que `words`, `steps` y `filing` no distinguen
+- **`words` deja pasar en `described`:** `R.O.A.`, `equities`, `shareholder's funds` y `net losses`.
+- **`words` con dos cifras:** en `other_name`, una sola frase puede contar para las dos, como `net profit margin` para la utilidad y el
+  margen. Ninguna pareja de cifras que usa el generador cae en esto.
+- **`words` marca un nombre de la tabla:** `balance sheet total` junto a `equity to total assets`, porque ahí está el nombre habitual
+  `total assets`. Con `equity-to-assets` pasa. Afecta a las parejas de activo total con razón de patrimonio o rentabilidad.
+- **`steps` marca sin ser un paso** una frase que termina en un número de una cifra, como `June 5. Then` o `$5. Then`.
+- **`filing` marca sin ser una presentación** `filing my story` y `R$ 10 k`, y deja pasar `10K` y `10-K405`.
+- **Por qué no detiene:** siguen la letra de las tareas 21 y 23 y ninguna cambia una respuesta. Las que pasan se ven al leer las
+  preguntas, y las que se marcan sin razón solo cuestan una reescritura.
 
-### P28. Formas que `words` y `steps` no distinguen
-- **Pasan:** `R.O.A.` en `other_name` y en `described`, `return on total assets` y `total asset figure` en `other_name`, y
-  `equities` en `described`.
-- **Se marcan sin ser pasos:** una frase que termina en un número de una cifra, como `June 5. Then` o `$5. Then`.
-- **Por qué no detiene:** siguen la letra de la tarea 21 y ninguna cambia una respuesta. Las primeras harían menos exacto el
-  reparto en tres grupos, y se ven al leer las preguntas.
+### P29. Cambios en `filing` y `words` que ninguna prueba nota
+- **Dónde:** `scripts/check_questions_v2.py`.
+- **`filing`:** no revisarlo en `count`, en `two_step` y `trap`, en el bloque `R` o en las empresas de la CVM, y agregar un término a la
+  lista. Tampoco se compara la lista con la regla 11 de `prompts/v2_writer.md`.
+- **`words`:** mirar en `described` los otros nombres de cualquier métrica, y borrar el apóstrofo en vez de cambiarlo por un espacio.
+- **Por qué no detiene:** el código de hoy hace lo correcto. Falta la prueba que lo cuide si alguien lo cambia.
 
 ## Antes de la primera corrida con un modelo real
 
