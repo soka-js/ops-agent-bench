@@ -129,7 +129,21 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **Dónde:** `scripts/grade.py`, `_expected_prec_and_exp`.
 - **Caso:** con `1.11111111111111111111111111111E-25` esperado, la respuesta esperado + 0,0001 sale `wrong` y debería ser `correct`.
 - **Por qué no detiene:** el valor esperado sale de los archivos congelados, no del modelo. Se probó el límite exacto en las 33.460
-  razones de `v1` y `v2` y ninguna sale mal: tienen como máximo 17 cifras y exponente -5.
+  razones de `v1` y `v2` y ninguna sale mal: tienen como máximo 17 cifras, y la
+  primera cifra está en 10⁻⁵ o más arriba. El «minimum exponent -5» de `tests/mutants_accepted.toml` es ese exponente ajustado; el último
+  decimal llega a 10⁻¹⁰.
+
+### P32. Una lista donde va un texto da `TypeError` y no el mensaje de error
+- **Dónde:** `scripts/grade.py`, `_load_specs` (`first_metric`) y `_load_summary_header` (`benchmark`).
+- **Caso:** `compare` con `"benchmark": ["v2"]` en un `summary.json` se cae con `TypeError` en vez de `FAIL` con el archivo.
+- **Por qué no detiene:** se detiene a la vista y no deja archivos. Las `specs` llevan huella, y `summary.json` lo escribe el programa.
+
+### P33. Si a una empresa le falta `first_metric` en `facts.csv`, solo se nota con algunas respuestas
+- **Dónde:** `scripts/grade.py`, `_two_step_correct_company`.
+- **Caso:** en un `two_step` así, la respuesta correcta, la de signo cambiado y la de porcentaje se califican, y otra equivocada da el error.
+- **Pruebas:** la que falta tiene que cubrir las cuatro. Además, `test_score_real_v2_dev_all_60_correct` arma la evidencia con la misma
+  función que revisa, así que no la comprueba; eso lo hacen las de `TestV2Evidence`.
+- **Por qué no detiene:** las notas que salen son correctas, y a ninguna de las 24 preguntas `two_step` de `v2` le falta ese dato.
 
 ## Antes de la primera corrida con un modelo real
 
