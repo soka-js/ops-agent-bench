@@ -68,12 +68,6 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
   traerla dos veces; con un dato repetido, gana el último.
 - **Por qué no detiene:** los dos archivos están congelados en `benchmark/v1/inputs/`, con su SHA-256 en una prueba.
 
-### P21. La carpeta que crea `build_specs_v2.py` no hereda los permisos de Windows
-- **Dónde:** `scripts/build_specs_v2.py`, `build_specs`. `tempfile.mkdtemp` crea la carpeta con permisos cerrados y el
-  cambio de nombre los conserva.
-- **Caso:** en `icacls`, la salida solo da acceso a `SYSTEM`, a los administradores y al dueño. `restated.csv` sí hereda.
-- **Por qué no detiene:** los bytes son los mismos y quien la crea la puede leer. Revisarlo antes de congelar el banco.
-
 ### P22. Si el proceso muere a media escritura, queda una carpeta `.specs_v2_tmp_*` junto a `--out`
 - **Caso:** también queda si fallan la escritura y la limpieza, y entonces el `FAIL` no la nombra. Trae preguntas y
   respuestas del examen, y `.gitignore` solo cubre `build/`.
