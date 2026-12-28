@@ -81,16 +81,18 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 ## Metas (publicación: 24 de enero de 2027)
 - [x] **0. Repo + descarga y verificación de CVM y SEC.** Se cierra cuando
       `download --confirm` y `verify` pasen con ambas fuentes. Cerrada el 2026-12-23.
-- [ ] 1. Banco de pruebas pre-registrado (preguntas, respuestas exactas, criterio de acierto).
+- [x] 1. Banco de pruebas pre-registrado (preguntas, respuestas exactas, criterio de acierto). `v1` cerrado el
+      2026-12-24 y `v2` el 2026-12-28.
 - [ ] 2. Línea base sin IA.
 - [ ] 3. Agente con registro de cada ejecución.
 - [ ] 4. Evaluación del agente contra la línea base.
 - [ ] 5. Publicación (README, resultados, demo).
 
-## Estado (2026-12-24)
+## Estado (2026-12-28)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- Repo git local en `main`, sin remoto.
+- `main` tiene todo lo aprobado. Copia en un repositorio **privado** de GitHub (ADR 0017, A9): al cerrar una tarea se suben `main` y la
+  rama de trabajo. Nunca `--force`, y no se hace público sin el sí de SOKA.
 - Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md),
   [ADR 0008](docs/adr/0008-especificacion-del-banco.md) y
   [ADR 0009](docs/adr/0009-generacion-del-banco.md).
@@ -98,7 +100,9 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   un cambio crea `v2`. `tests/test_benchmark_v1.py` fija los SHA-256 y lo reconstruye.
 - La respuesta exacta tiene dos cálculos independientes, `scripts/calc.py` (Antigravity) y
   `scripts/calc_sql.py` (Claude Code). Coinciden en 4.620 empresas y 49.417 valores.
-- **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)).
+- **Banco v2 congelado** en `benchmark/v2/`: 300 de examen y 60 de ajuste, con otra redacción y cinco tipos difíciles
+  ([ADR 0015](docs/adr/0015-banco-v2.md) y [ADR 0016](docs/adr/0016-congelar-y-calificar-v2.md)). El examen se escribió a ciegas: nadie lo ha leído.
+- **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)), para `v1` y `v2`.
 - **Almacén y herramientas** en `main`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
 - **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
@@ -108,7 +112,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
-- El examen no se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
+- Ningún examen se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
 - El agente y la línea base solo pueden ver `questions.jsonl`. Nada que corra un agente debe
   tener acceso al resto de `benchmark/`.
 - DuckDB 2.0.1 instalado en `.venv`: primera dependencia del proyecto.
@@ -117,7 +121,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Banco `v2` ([ADR 0015](docs/adr/0015-banco-v2.md)), en la rama `banco-v2` y por partes: datos y respuestas
-exactas (tarea 19), redacción de las preguntas, lectura de SOKA, y congelar. Después, SOKA decide el proveedor,
-el modelo, el presupuesto y dónde vive la llave. Ningún examen se corre antes de eso. Nadie que ajuste el agente
-o la línea base lee el examen de `v1` ni el de `v2`.
+Línea base y agente en `v2` ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)), en la rama `linea-base-v2` (tarea 26). `lexical_v2` se ajusta
+con 40 preguntas; las otras 20 se miden una sola vez y no se le muestran ni se le describen a quien ajusta. Después, SOKA decide el proveedor, el
+modelo, el presupuesto y dónde vive la llave. Ningún examen se corre antes de eso. Nadie que ajuste el agente o la línea base lee el examen de
+`v1` ni el de `v2`.

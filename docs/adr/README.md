@@ -21,3 +21,4 @@ que él responda.
 | [D14](0014-calidad-de-las-pruebas.md) | Calidad de las pruebas: lista completa de cambios mecánicos en vez de ensayos de 12 | aprobada 2026-12-24 |
 | [D15](0015-banco-v2.md) | Banco `v2`: otra redacción y cinco tipos difíciles, con `v1` de control | aprobada 2026-12-25 |
 | [D16](0016-congelar-y-calificar-v2.md) | Congelar el banco `v2` y calificarlo: archivos, aciertos de los tipos nuevos, evidencia e informe | aprobada 2026-12-28 |
+| [D17](0017-linea-base-y-agente-en-v2.md) | Línea base y agente en `v2`: 40 preguntas para ajustar, 20 para medir una vez, y copia privada | aprobada 2026-12-28 |

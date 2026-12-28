@@ -57,7 +57,7 @@ lecturas de las 60 son idénticas.
 - **V7. Respuestas exactas.** Como en `v1`: dos cálculos independientes, uno en Python y otro en SQL. Si difieren, se
   detiene. La selección es fija: sale del SHA-256 de la semilla, sin azar.
 - **V8. Comparación justa.** `lexical` se puede ajustar con las 60 de ajuste, dos veces como máximo, igual que en `v1`.
-  Se publica antes y después de ajustarla.
+  Se publica antes y después de ajustarla. Desde el [ADR 0017](0017-linea-base-y-agente-en-v2.md), se ajusta con 40 y se mide con las otras 20.
 - **V9. Qué se afirma.** Antes del examen se fija una sola comparación principal: un modelo contra `lexical` ajustada,
   sobre las 300 de `v2`, con McNemar y p < 0,05. Lo demás, por bloque o por tipo, es descriptivo.
 
