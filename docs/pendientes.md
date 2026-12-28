@@ -118,13 +118,6 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **`words`:** mirar en `described` los otros nombres de cualquier métrica, y borrar el apóstrofo en vez de cambiarlo por un espacio.
 - **Por qué no detiene:** el código de hoy hace lo correcto. Falta la prueba que lo cuide si alguien lo cambia.
 
-### P30. El primer examen con `--out results` queda anotado y sin archivos de salida
-- **Dónde:** `scripts/grade.py`, `score_run`. Comprueba que `--out` no exista y después `_append_exam_run` crea `results/`.
-- **Caso:** sin `results/`, `score --split exam --confirm-exam --out results` sale con 1 (`WinError 183`). `exam_runs.jsonl` queda con la
-  corrida, pero no se escriben `graded.jsonl` ni `summary.json`. Con `--out results/uno` funciona.
-- **Por qué no detiene:** falla con un mensaje, la corrida queda anotada y las respuestas se pueden calificar otra vez. Eso sí, la
-  segunda vez deja otra línea en `exam_runs.jsonl`. Hasta que se arregle, `--out` va en una carpeta dentro de `results/`.
-
 ### P31. La tolerancia de un cálculo falla con un valor esperado de muchas cifras y muy pequeño
 - **Dónde:** `scripts/grade.py`, `_expected_prec_and_exp`.
 - **Caso:** con `1.11111111111111111111111111111E-25` esperado, la respuesta esperado + 0,0001 sale `wrong` y debería ser `correct`.
@@ -145,11 +138,19 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
   función que revisa, así que no la comprueba; eso lo hacen las de `TestV2Evidence`.
 - **Por qué no detiene:** las notas que salen son correctas, y a ninguna de las 24 preguntas `two_step` de `v2` le falta ese dato.
 
-## Antes de la primera corrida con un modelo real
+### P34. Un `--out` que Windows no puede crear se anota como examen antes de fallar
+- **Dónde:** `scripts/grade.py`. `score_run` anota en `exam_runs.jsonl` y después crea la carpeta. Además, `_canonical_path` no quita el
+  `\\?\` que `resolve()` devuelve a veces.
+- **Caso:** con `results/` ya creada, `score --split exam --confirm-exam --out "results /exam_runs.jsonl"`, con un espacio en medio, no se
+  niega: sale con 1, deja la línea y no escribe `graded.jsonl` ni `summary.json`. Con `results /uno` pasa siempre. Las otras formas de
+  escribir `results` o `exam_runs.jsonl` que se probaron sí se niegan antes de anotar.
+- **Por qué no detiene:** falla con un mensaje, la corrida queda anotada y las respuestas se pueden calificar otra vez, con otra línea.
 
-### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
-- **Dónde:** `scripts/agent.py`, `_validate_usage`.
-- **Caso:** con `Usage(900, None)` la corrida se detiene y deja un `error`, pero los 900 no quedan en ningún archivo ni
-  en la suma.
-- **Por qué no detiene hoy:** solo código de Python crea un `Usage`. Con un proveedor real, haría que el costo saliera
-  más bajo de lo que fue.
+### P35. Una respuesta del modelo con `tool_calls=None` se cae sin dejar el evento `error`
+- **Dónde:** `scripts/agent.py`, `_call_model_with_retry`. Ya pasaba antes de la tarea 26.
+- **Caso:** con `tool_calls=None` y `Usage(900, None)` da `TypeError` dentro del manejo del error, y los 900 no quedan en ningún archivo.
+- **Por qué no detiene:** solo código de Python puede crear esa respuesta. Quien escriba el proveedor real tiene que dar siempre una tupla.
+
+### P36. Dos `house_rules.md` raros que el agente no trata al pie de la letra
+- **Caso:** si el archivo trae CRLF, el mensaje lleva LF. Si solo trae la marca BOM y un salto de línea, no se toma por vacío.
+- **Por qué no detiene:** `.gitattributes` obliga a LF, el archivo de hoy no tiene CR ni BOM, y `run.json` guarda la huella de sus bytes.
