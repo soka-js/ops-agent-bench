@@ -723,7 +723,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Order inside SCALE_SHIFTS, RATIO_COMPONENTS, membership tuples, and argparse choices has no effect on behavior (any(), frozenset, membership checks, and choice validation are order-independent)."
+reason = "Order inside SCALE_SHIFTS, RATIO_COMPONENTS, and membership tuples has no effect on behavior (any(), frozenset, and membership checks are order-independent)."
 ids = [
   "21ecef6c45",  # grade.py module: swap order | -6, -3 -> -3, -6
   "5cbbd6f351",  # grade.py module: swap order | -3, 3 -> 3, -3
@@ -735,6 +735,11 @@ ids = [
   "fe81e44683",  # grade.py parse_response: swap order | "answered", "no_answer" -> "no_answer", "answered"
   "3b02965e1a",  # grade.py _validate_answer_obj: swap order | "answered", "no_answer" -> "no_answer", "answered"
   "2f31907e34",  # grade.py _validate_answer_obj: swap order | "direct", "calculation" -> "calculation", "direct"
+]
+
+[[accepted]]
+reason = "Only changes the choice order ({dev,exam} vs {exam,dev}) in argparse usage text; validation of --split is unchanged and no rule fixes choice display order."
+ids = [
   "a7c01827de",  # grade.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
 ]
 
@@ -760,7 +765,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "FactsMap is a type alias only referenced in postponed annotations (from __future__ import annotations) and never evaluated at runtime."
+reason = "FactsMap is evaluated at import time to build a generic alias object, but nothing uses its value at runtime (type annotations are postponed via from __future__ import annotations)."
 ids = [
   "49a687f03d",  # grade.py module: swap order | tuple[str, str], tuple[tuple[str, Decimal], ...] -> tuple[tuple[str, Decimal], ...], tuple[str, str]
   "23e3f103e8",  # grade.py module: swap order | tuple[str, Decimal], ... -> ..., tuple[str, Decimal]
@@ -768,7 +773,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Decimal headroom margins in _expected_prec_and_exp (+/-1 around 50, 20, and 999_999) still exceed the at most 6-digit shift and 0.0001/0.01 tolerance arithmetic needed, yielding identical results for every finite Decimal."
+reason = "Only changes results for extreme Decimals (e.g. 24-31 digits with exponent between -24 and -60); expected values come from the frozen benchmark files, which have at most 17 digits and minimum exponent -5, where these precision and exponent settings give the same result."
 ids = [
   "cd16c1f550",  # grade.py _expected_prec_and_exp: minus one | 50 -> 49
   "d31751e847",  # grade.py _expected_prec_and_exp: plus one | 50 -> 51
@@ -776,16 +781,16 @@ ids = [
   "b5fe4045f0",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
   "76095c866b",  # grade.py _expected_prec_and_exp: minus one | 20 -> 19
   "3da9554dc7",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
+  "53169523c5",  # grade.py _expected_prec_and_exp: swap order | prec, max_exp -> max_exp, prec
+]
+
+[[accepted]]
+reason = "Exponent-limit headroom in _expected_prec_and_exp (+/-1 around 999_999 and 20) still keeps max_exp >= adj + 19 > adj + 6, so scaleb(+-6) and tolerance operations never overflow for any finite Decimal."
+ids = [
   "3c4b50f1f9",  # grade.py _expected_prec_and_exp: minus one | 999_999 -> 999998
   "9f1a03a07f",  # grade.py _expected_prec_and_exp: plus one | 999_999 -> 1000000
   "fe70e1b566",  # grade.py _expected_prec_and_exp: minus one | 20 -> 19
   "2166d26741",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
-]
-
-[[accepted]]
-reason = "Swapping (prec, max_exp) in _expected_prec_and_exp still sets Emax = prec >= adj + 20 > adj + 6 (no overflow) and prec = max_exp >= 999_999 (no financial answer has a million significant digits)."
-ids = [
-  "53169523c5",  # grade.py _expected_prec_and_exp: swap order | prec, max_exp -> max_exp, prec
 ]
 
 [[accepted]]
@@ -826,7 +831,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "_validate_answer_obj already guarantees ans.value is a non-None Decimal for answered direct and calculation records, so the ans.value None guards in _classify_wrong_detail and grade_one are type-narrowing only."
+reason = "_validate_answer_obj allows status=='answered' with type=='no_answer' and value=None, so these guards only differ on such an inconsistent answers.jsonl row; no frozen benchmark answers file has one."
 ids = [
   "62ba3adc43",  # grade.py _classify_wrong_detail: drop condition 2 | parsed.value is None or ans.value is None -> (parsed.value is None)
   "1427498996",  # grade.py grade_one: drop condition 2 | parsed.value is not None and ans.value is not None and ... -> (parsed.value is not None) and (...)
@@ -851,7 +856,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Another check gives the same result: score_run already refuses an existing out_dir with GradeError before calling _write_score_outputs."
+reason = "Only differs on the first exam run when --out equals results/ (created by _append_exam_run right before _write_score_outputs), which fails with an error after logging the run; tracked as P30 in docs/pendientes.md."
 ids = [
   "daa14d4f80",  # grade.py _write_score_outputs: flip | False -> True
 ]
@@ -894,7 +899,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Python codec lookup normalizes 'utf-8~' to utf_8, producing identical UTF-8 file I/O."
+reason = "Python codec lookup normalizes 'utf-8~' to utf_8, producing identical UTF-8 file I/O and stdout reconfiguration."
 ids = [
   "e69fe4f0a9",  # grade.py _load_and_verify_meta: other text | "utf-8" -> 'utf-8~'
   "4559131cb7",  # grade.py _iter_jsonl_dicts: other text | "utf-8" -> 'utf-8~'
@@ -903,15 +908,7 @@ ids = [
   "4c836189af",  # grade.py _append_exam_run: other text | "utf-8" -> 'utf-8~'
   "e3dda7a131",  # grade.py _write_score_outputs: other text | "utf-8" -> 'utf-8~'
   "97fe95db1a",  # grade.py _load_summary_header: other text | "utf-8" -> 'utf-8~'
-]
-
-[[accepted]]
-reason = "Only changes the line number reported inside GradeError messages; validation behavior is unchanged."
-ids = [
-  "3dbc5e4369",  # grade.py _iter_jsonl_dicts: minus one | 1 -> 0
-  "4dab8ccc97",  # grade.py _iter_jsonl_dicts: plus one | 1 -> 2
-  "8a12087c65",  # grade.py _load_facts: minus one | 2 -> 1
-  "08d20b6ace",  # grade.py _load_facts: plus one | 2 -> 3
+  "c158eb8cb5",  # grade.py main: other text | "utf-8" -> 'utf-8~'
 ]
 
 [[accepted]]
@@ -933,14 +930,4 @@ ids = [
   "b98cefe26e",  # grade.py _build_parser: other text | "Compare two graded output directories." -> 'Compare two graded output directories.~'
   "459052148b",  # grade.py _build_parser: other text | "First graded directory" -> 'First graded directory~'
   "6ca04c4ba7",  # grade.py _build_parser: other text | "Second graded directory" -> 'Second graded directory~'
-]
-
-[[accepted]]
-reason = "Only configures console stdout encoding for display in grade.py main(); does not change output files, scores, or exit codes."
-ids = [
-  "c1d0971cd3",  # grade.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
-  "cbf5c5e6b8",  # grade.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
-  "a40e4ee086",  # grade.py main: other text | "reconfigure" -> 'reconfigure~'
-  "1fb5c1154f",  # grade.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
-  "c158eb8cb5",  # grade.py main: other text | "utf-8" -> 'utf-8~'
 ]

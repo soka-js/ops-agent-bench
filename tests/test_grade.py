@@ -4,7 +4,9 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
+import os
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -3091,3 +3093,75 @@ class TestCliEntrypoint:
         )
         assert fail.returncode == 1
         assert "FAIL" in fail.stderr
+
+    def test_cli_reconfigures_cp1252_stdout_to_utf8(self, tmp_path: Path) -> None:
+        script = Path(grade.__file__).resolve()
+        resp = tmp_path / "empty.jsonl"
+        resp.write_text("", encoding="utf-8", newline="\n")
+        out = tmp_path / "cp1252_out"
+        env = dict(os.environ)
+        env.pop("PYTHONUTF8", None)
+        env["PYTHONIOENCODING"] = "cp1252"
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(resp),
+                "--out",
+                str(out),
+                "--name",
+                "modelo → 1",
+            ],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        assert proc.returncode == 0
+        assert "modelo → 1" in proc.stdout.decode("utf-8")
+
+    def test_main_succeeds_when_stdout_has_no_reconfigure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _make_bench(tmp_path / "repo", _sample_answers(), _sample_facts())
+        resp = tmp_path / "empty.jsonl"
+        resp.write_text("", encoding="utf-8", newline="\n")
+        out = tmp_path / "stringio_out"
+        buf = io.StringIO()
+        monkeypatch.setattr(sys, "stdout", buf)
+
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(resp),
+                "--out",
+                str(out),
+                "--name",
+                "stringio-run",
+            ],
+            root=root,
+        )
+        assert code == 0
+        assert "Graded stringio-run (dev)" in buf.getvalue()
+
+    def test_loader_errors_report_exact_line_numbers(self, tmp_path: Path) -> None:
+        bad_jsonl = tmp_path / "bad.jsonl"
+        bad_jsonl.write_text("[1, 2]\n", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError, match=r":1:"):
+            grade._iter_jsonl_dicts(bad_jsonl)
+
+        bad_facts = tmp_path / "bad_facts.csv"
+        bad_facts.write_text(
+            "source,company_id,metric,value\nsec,1,total_assets\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        with pytest.raises(grade.GradeError, match=r":2:"):
+            grade._load_facts(bad_facts)
