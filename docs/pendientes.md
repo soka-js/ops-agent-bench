@@ -118,6 +118,19 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 - **`words`:** mirar en `described` los otros nombres de cualquier métrica, y borrar el apóstrofo en vez de cambiarlo por un espacio.
 - **Por qué no detiene:** el código de hoy hace lo correcto. Falta la prueba que lo cuide si alguien lo cambia.
 
+### P30. El primer examen con `--out results` queda anotado y sin archivos de salida
+- **Dónde:** `scripts/grade.py`, `score_run`. Comprueba que `--out` no exista y después `_append_exam_run` crea `results/`.
+- **Caso:** sin `results/`, `score --split exam --confirm-exam --out results` sale con 1 (`WinError 183`). `exam_runs.jsonl` queda con la
+  corrida, pero no se escriben `graded.jsonl` ni `summary.json`. Con `--out results/uno` funciona.
+- **Por qué no detiene:** falla con un mensaje, la corrida queda anotada y las respuestas se pueden calificar otra vez. Eso sí, la
+  segunda vez deja otra línea en `exam_runs.jsonl`. Hasta que se arregle, `--out` va en una carpeta dentro de `results/`.
+
+### P31. La tolerancia de un cálculo falla con un valor esperado de muchas cifras y muy pequeño
+- **Dónde:** `scripts/grade.py`, `_expected_prec_and_exp`.
+- **Caso:** con `1.11111111111111111111111111111E-25` esperado, la respuesta esperado + 0,0001 sale `wrong` y debería ser `correct`.
+- **Por qué no detiene:** el valor esperado sale de los archivos congelados, no del modelo. Se probó el límite exacto en las 33.460
+  razones de `v1` y `v2` y ninguna sale mal: tienen como máximo 17 cifras y exponente -5.
+
 ## Antes de la primera corrida con un modelo real
 
 ### P15. Si solo uno de los dos tokens es malo, también se pierde el bueno
