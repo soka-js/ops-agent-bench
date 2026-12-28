@@ -961,6 +961,18 @@ def _write_score_outputs(
     )
 
 
+def _validate_out_dir(root: Path, out_dir: Path) -> None:
+    resolved_out = out_dir.resolve()
+    results_dir = (root / "results").resolve()
+    exam_log = results_dir / "exam_runs.jsonl"
+    if resolved_out == results_dir or resolved_out.is_relative_to(exam_log):
+        raise GradeError(
+            f"refusing --out {out_dir}: cannot target results/ or exam_runs.jsonl"
+        )
+    if out_dir.exists():
+        raise GradeError(f"output directory already exists: {out_dir}")
+
+
 def score_run(
     root: Path,
     split: str,
@@ -979,8 +991,7 @@ def score_run(
         raise GradeError("refusing to grade exam split without --confirm-exam")
     if not name or not name.strip():
         raise GradeError("--name must be non-empty")
-    if out_dir.exists():
-        raise GradeError(f"output directory already exists: {out_dir}")
+    _validate_out_dir(root, out_dir)
 
     bench_dir = root / "benchmark" / benchmark
     files = _verify_benchmark_files(bench_dir, split, benchmark=benchmark)

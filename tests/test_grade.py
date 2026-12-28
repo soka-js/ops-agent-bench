@@ -4550,3 +4550,154 @@ def test_score_real_v2_dev_all_60_correct(
     assert list(summary["by_source"].keys()) == ["sec", "cvm", "both"]
     assert "By block:" in stdout
     assert "By words:" in stdout
+
+
+class TestP30ForbiddenOutPaths:
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    @pytest.mark.parametrize(
+        "rel_out",
+        [
+            "results",
+            "results/.",
+            "results/uno/..",
+            "./results",
+            "results/exam_runs.jsonl",
+            "results/exam_runs.jsonl/.",
+            "results/exam_runs.jsonl/sub",
+            "results/exam_runs.jsonl/a/b",
+            "results/uno/../exam_runs.jsonl",
+            "results/uno/../exam_runs.jsonl/sub",
+            "results/exam_runs.jsonl/..",
+        ],
+    )
+    def test_refuses_forbidden_out_before_reading_or_creating_anything(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        split: str,
+        rel_out: str,
+    ) -> None:
+        # Empty root with NO benchmark/ and NO responses file: must fail on --out BEFORE reading meta.json
+        empty_root = tmp_path / "empty_repo"
+        empty_root.mkdir()
+        monkeypatch.chdir(empty_root)
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=empty_root,
+                split=split,
+                responses_path=empty_root / "does_not_exist.jsonl",
+                out_dir=Path(rel_out),
+                name="p30-test",
+                confirm_exam=(split == "exam"),
+            )
+        assert not (empty_root / "results").exists()
+
+        # Also test with absolute path and valid benchmark (both fresh results/ and existing exam_runs.jsonl)
+        answers = _sample_answers()
+        valid_root = _make_bench(tmp_path / "valid_repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+
+        abs_out = Path(str(valid_root) + "/" + rel_out)
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=abs_out,
+                name="p30-fresh",
+                confirm_exam=(split == "exam"),
+            )
+        assert not (valid_root / "results").exists()
+
+        # Seed a real exam run into results/uno so results/ and results/exam_runs.jsonl exist
+        grade.score_run(
+            root=valid_root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=valid_root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        exam_log = valid_root / "results" / "exam_runs.jsonl"
+        orig_log_bytes = exam_log.read_bytes()
+
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=abs_out,
+                name="p30-existing",
+                confirm_exam=(split == "exam"),
+            )
+        assert exam_log.read_bytes() == orig_log_bytes
+
+    def test_allowed_paths_under_results_still_work_in_both_splits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+        monkeypatch.chdir(root)
+
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--confirm-exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    "results/uno",
+                    "--name",
+                    "ok-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        assert (root / "results" / "uno" / "summary.json").is_file()
+        assert (root / "results" / "exam_runs.jsonl").is_file()
+
+        # Sibling starting with exam_runs.jsonl and parent-normalized results/dos also work
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    "results/exam_runs.jsonl.bak",
+                    "--name",
+                    "ok-sibling",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        assert (root / "results" / "exam_runs.jsonl.bak" / "summary.json").is_file()
+
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    "results/exam_runs.jsonl/../dos",
+                    "--name",
+                    "ok-norm",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        assert (root / "results" / "dos" / "summary.json").is_file()

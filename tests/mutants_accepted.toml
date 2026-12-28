@@ -434,6 +434,8 @@ ids = [
   "9abc12d4e9",  # baseline.py run_baseline: flip | False -> True
   "94b3d01c9f",  # baseline.py run_baseline: flip | False -> True
   "63ff4404cf",  # baseline.py main: other text | "utf-8" -> 'utf-8~'
+  "5df8a8e28b",  # baseline.py main: swap order | "v1", "v2" -> "v2", "v1"
+  "d813998a52",  # baseline.py main: other text | "Benchmark version (default: v1)." -> 'Benchmark version (default: v1).~'
   "81e3f2a2ce",  # baseline.py main: swap order | "floor", "lexical" -> "lexical", "floor"
   "26edb4f365",  # baseline.py main: swap order | "dev", "exam" -> "exam", "dev"
   "3b94c180f9",  # baseline.py main: other text | "Path to DuckDB store." -> 'Path to DuckDB store.~'
@@ -494,13 +496,17 @@ ids = [
 [[accepted]]
 reason = "Equivalent in Python or no written rule: encoding name normalization ('utf-8~' maps to utf_8), temporary file prefix, JSON pretty-print indent, membership/except/resume-check order, argparse help/dest/choice order, and comparing +/-inf against 0 vs 1 inside math.isinf()."
 ids = [
-  "68c3b3b71d",  # agent.py module: swap order | "model", "split" -> "split", "model"
+  "d88e8a0781",  # agent.py module: swap order | "model", "benchmark" -> "benchmark", "model"
+  "7da7804e26",  # agent.py module: swap order | "benchmark", "split" -> "split", "benchmark"
   "920a878e78",  # agent.py module: swap order | "split", "prompt_sha256" -> "prompt_sha256", "split"
-  "a9beb6b32d",  # agent.py module: swap order | "prompt_sha256", "questions_sha256" -> "questions_sha256", "prompt_sha256"
+  "74a2611b8b",  # agent.py module: swap order | "prompt_sha256", "house_rules_sha256" -> "house_rules_sha256", "prompt_sha256"
+  "f8df28638d",  # agent.py module: swap order | "house_rules_sha256", "questions_sha256" -> "questions_sha256", "house_rules_sha256"
   "71ff7814df",  # agent.py module: swap order | "questions_sha256", "store_sha256" -> "store_sha256", "questions_sha256"
   "8e7bcabab6",  # agent.py module: swap order | "store_sha256", "max_steps" -> "max_steps", "store_sha256"
   "6a24f8a817",  # agent.py _sanitize_json_value: comparison | < -> <=
   "1cf48637a5",  # agent.py _sanitize_json_value: plus one | 0 -> 1
+  "d23fe178f0",  # agent.py _validate_usage: swap order | TypeError, ValueError -> ValueError, TypeError
+  "3a21897694",  # agent.py _validate_usage: swap order | TypeError, ValueError -> ValueError, TypeError
   "69736f82d0",  # agent.py _write_bytes_atomic: other text | ".run_tmp_" -> '.run_tmp_~'
   "d3e62512d3",  # agent.py _write_json_atomic: minus one | 2 -> 1
   "20b2e4cc64",  # agent.py _write_json_atomic: plus one | 2 -> 3
@@ -518,9 +524,12 @@ ids = [
   "cb77aa90d4",  # agent.py _validate_resume_meta: other text | "utf-8" -> 'utf-8~'
   "4c22923bd9",  # agent.py _validate_resume_meta: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
   "a84ed5e8dc",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
+  "8fbd25b223",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
   "837ed5cd1d",  # agent.py _build_parser: other text | "Run the financial Q&A agent on benchmark questions." -> 'Run the financial Q&A agent on benchmark questions.~'
   "f8c5a41916",  # agent.py _build_parser: other text | "command" -> 'command~'
   "3c1224c5d2",  # agent.py _build_parser: other text | "Run the agent on a benchmark split." -> 'Run the agent on a benchmark split.~'
+  "f6d5169c72",  # agent.py _build_parser: swap order | "v1", "v2" -> "v2", "v1"
+  "bcc4ede0d5",  # agent.py _build_parser: other text | "Benchmark version (default: v1)." -> 'Benchmark version (default: v1).~'
   "581c6fa4b6",  # agent.py _build_parser: other text | "Model name (e.g. 'no-answer')." -> "Model name (e.g. 'no-answer').~"
   "5eea4c1924",  # agent.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
   "1da0a0b498",  # agent.py _build_parser: other text | "Path to DuckDB store." -> 'Path to DuckDB store.~'
@@ -864,7 +873,7 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Only differs on the first exam run when --out equals results/ (created by _append_exam_run right before _write_score_outputs), which fails with an error after logging the run; tracked as P30 in docs/pendientes.md."
+reason = "Another check gives the same result: _validate_out_dir already refuses any existing out_dir and any path targeting results/ or exam_runs.jsonl before _append_exam_run or _write_score_outputs runs."
 ids = [
   "daa14d4f80",  # grade.py _write_score_outputs: flip | False -> True
 ]

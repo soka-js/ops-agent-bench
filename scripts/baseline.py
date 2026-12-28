@@ -29,7 +29,8 @@ if _SCRIPTS_DIR not in sys.path:
 import tools  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BENCHMARK_VERSION = "v1"
+DEFAULT_BENCHMARK = "v1"
+VALID_BENCHMARKS: frozenset[str] = frozenset({"v1", "v2"})
 VALID_SYSTEMS: frozenset[str] = frozenset({"floor", "lexical"})
 VALID_SPLITS: frozenset[str] = frozenset({"dev", "exam"})
 SEC_DATASET = "sec-fsds-2026q1"
@@ -801,7 +802,7 @@ def _strict_json_loads(text: str) -> Any:
 
 
 def load_questions(questions_path: Path) -> list[tuple[str, str]]:
-    """Read and validate benchmark/v1/<split>/questions.jsonl."""
+    """Read and validate benchmark/<benchmark>/<split>/questions.jsonl."""
     if not questions_path.is_file():
         raise BaselineError(f"missing questions file: {questions_path}")
 
@@ -856,8 +857,11 @@ def run_baseline(
     out_path: Path,
     confirm_exam: bool,
     no_glossary: bool,
+    benchmark: str = DEFAULT_BENCHMARK,
 ) -> int:
     """Run floor or lexical baseline on a benchmark split and write JSONL responses."""
+    if benchmark not in VALID_BENCHMARKS:
+        raise BaselineError(f"invalid benchmark {benchmark!r}; expected 'v1' or 'v2'")
     if system not in VALID_SYSTEMS:
         raise BaselineError(f"invalid system {system!r}; expected 'floor' or 'lexical'")
     if split not in VALID_SPLITS:
@@ -869,7 +873,7 @@ def run_baseline(
     if out_path.exists():
         raise BaselineError(f"output file already exists: {out_path}")
 
-    questions_path = root / "benchmark" / BENCHMARK_VERSION / split / "questions.jsonl"
+    questions_path = root / "benchmark" / benchmark / split / "questions.jsonl"
     questions = load_questions(questions_path)
 
     rows: list[dict[str, str]] = []
@@ -898,6 +902,12 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(
         description="Run non-AI floor or lexical baseline on benchmark questions."
     )
+    parser.add_argument(
+        "--benchmark",
+        default=DEFAULT_BENCHMARK,
+        choices=["v1", "v2"],
+        help="Benchmark version (default: v1).",
+    )
     parser.add_argument("--system", required=True, choices=["floor", "lexical"])
     parser.add_argument("--split", required=True, choices=["dev", "exam"])
     parser.add_argument("--store", required=True, help="Path to DuckDB store.")
@@ -922,6 +932,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
             out_path=Path(args.out),
             confirm_exam=args.confirm_exam,
             no_glossary=args.no_glossary,
+            benchmark=args.benchmark,
         )
     except (BaselineError, tools.ToolError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

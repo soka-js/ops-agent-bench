@@ -248,8 +248,9 @@ class TestModels:
 
 
 class TestPrompt:
-    def test_prompt_has_no_forbidden_words_or_exam_mention(self) -> None:
-        prompt_path = ROOT / "prompts" / "agent_v1.md"
+    @pytest.mark.parametrize("filename", ["agent_v1.md", "agent_v2.md"])
+    def test_prompt_has_no_forbidden_words_or_exam_mention(self, filename: str) -> None:
+        prompt_path = ROOT / "prompts" / filename
         assert prompt_path.is_file()
         text = prompt_path.read_text(encoding="utf-8")
         assert len(text.strip()) > 0
@@ -262,8 +263,9 @@ class TestPrompt:
 
         assert "exam" not in text.lower()
 
-    def test_prompt_contains_valid_adr0008_examples_for_both_statuses(self) -> None:
-        prompt_path = ROOT / "prompts" / "agent_v1.md"
+    @pytest.mark.parametrize("filename", ["agent_v1.md", "agent_v2.md"])
+    def test_prompt_contains_valid_adr0008_examples_for_both_statuses(self, filename: str) -> None:
+        prompt_path = ROOT / "prompts" / filename
         text = prompt_path.read_text(encoding="utf-8")
         json_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("{")]
 
@@ -2604,22 +2606,28 @@ class TestCorrectionsRound:
         assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": "recovered"}]
 
     @pytest.mark.parametrize(
-        "bad_usage,expected_exc,expected_field",
+        "bad_usage,expected_exc,expected_field,expected_in,expected_out",
         [
-            (models.Usage(None, None), TypeError, "input_tokens"),  # type: ignore[arg-type]
-            (models.Usage(10, None), TypeError, "output_tokens"),  # type: ignore[arg-type]
-            (models.Usage(None, 5), TypeError, "input_tokens"),  # type: ignore[arg-type]
-            (models.Usage(True, 0), TypeError, "input_tokens"),
-            (models.Usage(0, False), TypeError, "output_tokens"),
-            (models.Usage(1.5, 0), TypeError, "input_tokens"),  # type: ignore[arg-type]
-            (models.Usage("10", 0), TypeError, "input_tokens"),  # type: ignore[arg-type]
-            (models.Usage(-1, 0), ValueError, "input_tokens"),
-            (models.Usage(0, -1), ValueError, "output_tokens"),
-            (None, TypeError, "usage"),
+            (models.Usage(None, None), TypeError, "input_tokens", None, None),  # type: ignore[arg-type]
+            (models.Usage(10, None), TypeError, "output_tokens", 10, None),  # type: ignore[arg-type]
+            (models.Usage(None, 5), TypeError, "input_tokens", None, 5),  # type: ignore[arg-type]
+            (models.Usage(True, 0), TypeError, "input_tokens", None, 0),
+            (models.Usage(0, False), TypeError, "output_tokens", 0, None),
+            (models.Usage(1.5, 0), TypeError, "input_tokens", None, 0),  # type: ignore[arg-type]
+            (models.Usage("10", 0), TypeError, "input_tokens", None, 0),  # type: ignore[arg-type]
+            (models.Usage(-1, 0), ValueError, "input_tokens", None, 0),
+            (models.Usage(0, -1), ValueError, "output_tokens", 0, None),
+            (None, TypeError, "usage", None, None),
         ],
     )
     def test_p14_invalid_usage_logs_error_without_tokens_and_allows_resume(
-        self, tmp_path: Path, bad_usage: Any, expected_exc: type[BaseException], expected_field: str
+        self,
+        tmp_path: Path,
+        bad_usage: Any,
+        expected_exc: type[BaseException],
+        expected_field: str,
+        expected_in: int | None,
+        expected_out: int | None,
     ) -> None:
         ws = _setup_workspace(
             tmp_path,
@@ -2655,8 +2663,14 @@ class TestCorrectionsRound:
         assert ev["question_id"] == "q1"
         assert ev["step"] == 1
         assert ev["ms"] == 50
-        assert "input_tokens" not in ev
-        assert "output_tokens" not in ev
+        if expected_in is None:
+            assert "input_tokens" not in ev
+        else:
+            assert ev["input_tokens"] == expected_in
+        if expected_out is None:
+            assert "output_tokens" not in ev
+        else:
+            assert ev["output_tokens"] == expected_out
         assert ev["content"]["where"] == "model"
         assert ev["content"]["type"] == expected_exc.__name__
         assert ev["content"]["tool_calls"] == ["find_company"]
@@ -2666,10 +2680,10 @@ class TestCorrectionsRound:
         assert meta_after_err["finished_utc"] is None
         assert meta_after_err["steps"] == 0
         assert meta_after_err["answered"] == 0
-        assert meta_after_err["input_tokens"] == 0
-        assert meta_after_err["output_tokens"] == 0
+        assert meta_after_err["input_tokens"] == (expected_in or 0)
+        assert meta_after_err["output_tokens"] == (expected_out or 0)
 
-        # Run can be resumed cleanly afterwards
+        # Run can be resumed cleanly afterwards without losing or double-counting valid tokens
         meta_resumed = agent.run_agent(
             root=ws["root"],
             model=models.ScriptedModel(
@@ -2687,6 +2701,552 @@ class TestCorrectionsRound:
         )
         assert meta_resumed["answered"] == 1
         assert meta_resumed["steps"] == 1
-        assert meta_resumed["input_tokens"] == 20
-        assert meta_resumed["output_tokens"] == 5
+        assert meta_resumed["input_tokens"] == (expected_in or 0) + 20
+        assert meta_resumed["output_tokens"] == (expected_out or 0) + 5
         assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": "ok"}]
+
+
+class TestV2BenchmarkAndP15Tokens:
+    def _setup_v1_v2_workspace(
+        self,
+        tmp_path: Path,
+        v1_prompt: str = "V1 prompt body.  \n\n",
+        v2_prompt: str = "V2 prompt body.  \t\n\n",
+        house_rules: str | None = "# House rules\nRule 1.  \n\n",
+    ) -> dict[str, Path]:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[
+                {"id": "v1-q1", "question": "V1 question 1"},
+                {"id": "v1-q2", "question": "V1 question 2"},
+            ],
+            prompt_text=v1_prompt,
+        )
+        v2_q_path = tmp_path / "benchmark" / "v2" / "dev" / "questions.jsonl"
+        v2_q_path.parent.mkdir(parents=True, exist_ok=True)
+        v2_questions = [
+            {"id": "v2-q1", "question": "V2 question 1"},
+            {"id": "v2-q2", "question": "V2 question 2"},
+        ]
+        v2_q_path.write_text(
+            "".join(json.dumps(q) + "\n" for q in v2_questions),
+            encoding="utf-8",
+            newline="\n",
+        )
+        v2_prompt_path = tmp_path / "prompts" / "agent_v2.md"
+        v2_prompt_path.write_text(v2_prompt, encoding="utf-8", newline="\n")
+
+        rules_path = tmp_path / "prompts" / "house_rules.md"
+        if house_rules is not None:
+            rules_path.write_text(house_rules, encoding="utf-8", newline="\n")
+
+        return {
+            **ws,
+            "v2_questions": v2_q_path,
+            "v2_prompt": v2_prompt_path,
+            "house_rules": rules_path,
+        }
+
+    def test_v1_and_v2_system_messages_default_prompts_and_run_json_order(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        ws = self._setup_v1_v2_workspace(tmp_path)
+        _create_empty_store(ws["store"])
+
+        # v1 default: system prompt unchanged (trailing spaces/newlines kept), house_rules ignored
+        m_v1 = models.ScriptedModel(
+            [
+                models.ModelReply(text="a1", usage=models.Usage(1, 1)),
+                models.ModelReply(text="a2", usage=models.Usage(1, 1)),
+            ],
+            name="m-v1",
+        )
+        meta_v1 = agent.run_agent(
+            root=ws["root"],
+            model=m_v1,
+            split="dev",
+            store_path=ws["store"],
+            name="run-v1",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert m_v1.calls[0][0][0] == {"role": "system", "content": "V1 prompt body.  \n\n"}
+        assert m_v1.calls[0][0][1] == {"role": "user", "content": "V1 question 1"}
+
+        v1_keys = list(
+            json.loads((ws["root"] / "runs" / "run-v1" / "run.json").read_text(encoding="utf-8")).keys()
+        )
+        assert v1_keys.index("benchmark") + 1 == v1_keys.index("split")
+        assert v1_keys.index("prompt_sha256") + 1 == v1_keys.index("house_rules_sha256")
+        assert meta_v1["benchmark"] == "v1"
+        assert meta_v1["prompt_file"] == "prompts/agent_v1.md"
+        assert meta_v1["house_rules_sha256"] is None
+
+        # v1 still works when house_rules.md does NOT exist at all
+        ws["house_rules"].unlink()
+        m_v1_no_rules = models.ScriptedModel([models.ModelReply(text="ok", usage=models.Usage(1, 1))], name="m")
+        meta_v1_nr = agent.run_agent(
+            root=ws["root"],
+            model=m_v1_no_rules,
+            split="dev",
+            store_path=ws["store"],
+            name="run-v1-no-rules",
+            limit=1,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_v1_nr["house_rules_sha256"] is None
+        assert m_v1_no_rules.calls[0][0][0] == {"role": "system", "content": "V1 prompt body.  \n\n"}
+
+        # Restore house_rules.md for v2 run
+        rules_text = "# House rules\nRule 1.  \n\n"
+        ws["house_rules"].write_text(rules_text, encoding="utf-8", newline="\n")
+        m_v2 = models.ScriptedModel(
+            [
+                models.ModelReply(text="b1", usage=models.Usage(2, 3)),
+                models.ModelReply(text="b2", usage=models.Usage(2, 3)),
+            ],
+            name="m-v2",
+        )
+        meta_v2 = agent.run_agent(
+            root=ws["root"],
+            model=m_v2,
+            split="dev",
+            store_path=ws["store"],
+            name="run-v2",
+            benchmark="v2",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        expected_v2_sys = "V2 prompt body.\n\n# House rules\nRule 1.  \n\n"
+        assert m_v2.calls[0][0][0] == {"role": "system", "content": expected_v2_sys}
+        assert m_v2.calls[0][0][1] == {"role": "user", "content": "V2 question 1"}
+
+        v2_keys = list(
+            json.loads((ws["root"] / "runs" / "run-v2" / "run.json").read_text(encoding="utf-8")).keys()
+        )
+        assert v2_keys.index("benchmark") + 1 == v2_keys.index("split")
+        assert v2_keys.index("prompt_sha256") + 1 == v2_keys.index("house_rules_sha256")
+        assert meta_v2["benchmark"] == "v2"
+        assert meta_v2["prompt_file"] == "prompts/agent_v2.md"
+        assert meta_v2["prompt_sha256"] == hashlib.sha256(ws["v2_prompt"].read_bytes()).hexdigest()
+        assert meta_v2["house_rules_sha256"] == hashlib.sha256(ws["house_rules"].read_bytes()).hexdigest()
+        assert meta_v2["questions_sha256"] == hashlib.sha256(ws["v2_questions"].read_bytes()).hexdigest()
+
+        # CLI --benchmark v1, --benchmark v2, and invalid --benchmark v3
+        rc_cli_v1 = agent.main(
+            [
+                "run",
+                "--benchmark",
+                "v1",
+                "--model",
+                "no-answer",
+                "--split",
+                "dev",
+                "--store",
+                str(ws["store"]),
+                "--name",
+                "cli-v1",
+                "--limit",
+                "1",
+            ],
+            root=ws["root"],
+        )
+        assert rc_cli_v1 == 0
+        capsys.readouterr()
+        cli_v1_resp = _read_jsonl(ws["root"] / "runs" / "cli-v1" / "responses.jsonl")
+        assert [r["id"] for r in cli_v1_resp] == ["v1-q1"]
+        cli_v1_meta = json.loads((ws["root"] / "runs" / "cli-v1" / "run.json").read_text(encoding="utf-8"))
+        assert cli_v1_meta["benchmark"] == "v1"
+        assert cli_v1_meta["house_rules_sha256"] is None
+
+        rc_cli_v2 = agent.main(
+            [
+                "run",
+                "--benchmark",
+                "v2",
+                "--model",
+                "no-answer",
+                "--split",
+                "dev",
+                "--store",
+                str(ws["store"]),
+                "--name",
+                "cli-v2",
+                "--limit",
+                "1",
+            ],
+            root=ws["root"],
+        )
+        assert rc_cli_v2 == 0
+        capsys.readouterr()
+        cli_v2_resp = _read_jsonl(ws["root"] / "runs" / "cli-v2" / "responses.jsonl")
+        assert [r["id"] for r in cli_v2_resp] == ["v2-q1"]
+        cli_v2_meta = json.loads((ws["root"] / "runs" / "cli-v2" / "run.json").read_text(encoding="utf-8"))
+        assert cli_v2_meta["benchmark"] == "v2"
+        assert cli_v2_meta["house_rules_sha256"] == hashlib.sha256(ws["house_rules"].read_bytes()).hexdigest()
+
+        # Invalid benchmark via API (even if benchmark/v3/dev/questions.jsonl exists) and via CLI
+        v3_q = tmp_path / "benchmark" / "v3" / "dev" / "questions.jsonl"
+        v3_q.parent.mkdir(parents=True, exist_ok=True)
+        v3_q.write_text(json.dumps({"id": "v3-1", "question": "Q"}) + "\n", encoding="utf-8")
+        for bad_bench in ("v3", "", "v0"):
+            with pytest.raises(agent.AgentError):
+                agent.run_agent(
+                    root=ws["root"],
+                    model=models.NoAnswerModel(),
+                    split="dev",
+                    store_path=ws["store"],
+                    name=f"bad-{bad_bench or 'empty'}",
+                    benchmark=bad_bench,
+                    toolbox=FakeToolbox(lambda n, a: {}),
+                    git_info_fn=_fake_git_info,
+                )
+            assert not (ws["root"] / "runs" / f"bad-{bad_bench or 'empty'}").exists()
+
+        with pytest.raises(SystemExit) as exc:
+            agent.main(
+                [
+                    "run",
+                    "--benchmark",
+                    "v3",
+                    "--model",
+                    "no-answer",
+                    "--split",
+                    "dev",
+                    "--store",
+                    str(ws["store"]),
+                    "--name",
+                    "cli-v3",
+                ],
+                root=ws["root"],
+            )
+        assert exc.value.code == 2
+
+    def test_v2_missing_or_empty_house_rules_fails_before_creating_run_dir(
+        self, tmp_path: Path
+    ) -> None:
+        # Missing house_rules.md
+        ws_miss = self._setup_v1_v2_workspace(tmp_path / "miss", house_rules=None)
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws_miss["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws_miss["store"],
+                name="v2-miss-rules",
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                git_info_fn=_fake_git_info,
+            )
+        assert not (ws_miss["root"] / "runs" / "v2-miss-rules").exists()
+
+        # Empty and whitespace-only house_rules.md
+        for idx, content in enumerate(("", "   \n\t\n")):
+            ws_empty = self._setup_v1_v2_workspace(tmp_path / f"empty_{idx}", house_rules=content)
+            with pytest.raises(agent.AgentError):
+                agent.run_agent(
+                    root=ws_empty["root"],
+                    model=models.NoAnswerModel(),
+                    split="dev",
+                    store_path=ws_empty["store"],
+                    name="v2-empty-rules",
+                    benchmark="v2",
+                    toolbox=FakeToolbox(lambda n, a: {}),
+                    git_info_fn=_fake_git_info,
+                )
+            assert not (ws_empty["root"] / "runs" / "v2-empty-rules").exists()
+
+    def test_resume_rejects_benchmark_and_house_rules_changes_and_accepts_legacy_run_json(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v1_v2_workspace(tmp_path)
+        # Make v1 and v2 questions/prompts identical so ONLY benchmark / house_rules_sha256 differ
+        same_q = (
+            json.dumps({"id": "q1", "question": "Q1"})
+            + "\n"
+            + json.dumps({"id": "q2", "question": "Q2"})
+            + "\n"
+        )
+        ws["questions"].write_text(same_q, encoding="utf-8", newline="\n")
+        ws["v2_questions"].write_text(same_q, encoding="utf-8", newline="\n")
+        ws["v2_prompt"].write_text(ws["prompt"].read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+
+        # 1) Start v2 run (limit=1)
+        agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v2-res",
+            limit=1,
+            benchmark="v2",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        v2_dir = ws["root"] / "runs" / "v2-res"
+        orig_meta = (v2_dir / "run.json").read_bytes()
+        orig_ev = (v2_dir / "events.jsonl").read_bytes()
+        orig_resp = (v2_dir / "responses.jsonl").read_bytes()
+
+        # Refuses switching v2 -> v1 without touching any file
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v2-res",
+                resume=True,
+                benchmark="v1",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v2_dir / "run.json").read_bytes() == orig_meta
+        assert (v2_dir / "events.jsonl").read_bytes() == orig_ev
+        assert (v2_dir / "responses.jsonl").read_bytes() == orig_resp
+
+        # Refuses changing house_rules.md in v2 without touching any file
+        orig_rules = ws["house_rules"].read_bytes()
+        ws["house_rules"].write_text("# House rules\nChanged rule.\n", encoding="utf-8", newline="\n")
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v2-res",
+                resume=True,
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v2_dir / "run.json").read_bytes() == orig_meta
+        assert (v2_dir / "events.jsonl").read_bytes() == orig_ev
+        assert (v2_dir / "responses.jsonl").read_bytes() == orig_resp
+
+        # Restore house_rules.md and resume v2 cleanly
+        ws["house_rules"].write_bytes(orig_rules)
+        meta_v2_done = agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v2-res",
+            resume=True,
+            benchmark="v2",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_v2_done["answered"] == 2
+        assert meta_v2_done["benchmark"] == "v2"
+
+        # 2) Start v1 run (limit=1), refuse switching v1 -> v2 without touching files
+        agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v1-res",
+            limit=1,
+            benchmark="v1",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        v1_dir = ws["root"] / "runs" / "v1-res"
+        v1_orig_meta = (v1_dir / "run.json").read_bytes()
+        v1_orig_ev = (v1_dir / "events.jsonl").read_bytes()
+        v1_orig_resp = (v1_dir / "responses.jsonl").read_bytes()
+
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v1-res",
+                resume=True,
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v1_dir / "run.json").read_bytes() == v1_orig_meta
+        assert (v1_dir / "events.jsonl").read_bytes() == v1_orig_ev
+        assert (v1_dir / "responses.jsonl").read_bytes() == v1_orig_resp
+
+        # 3) Legacy run.json (without 'benchmark' and 'house_rules_sha256')
+        legacy_obj = json.loads(v1_orig_meta.decode("utf-8"))
+        del legacy_obj["benchmark"]
+        del legacy_obj["house_rules_sha256"]
+        legacy_bytes = (json.dumps(legacy_obj, indent=2) + "\n").encode("utf-8")
+        (v1_dir / "run.json").write_bytes(legacy_bytes)
+
+        # Legacy run.json cannot be resumed under v2 (no files touched)
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v1-res",
+                resume=True,
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v1_dir / "run.json").read_bytes() == legacy_bytes
+        assert (v1_dir / "events.jsonl").read_bytes() == v1_orig_ev
+        assert (v1_dir / "responses.jsonl").read_bytes() == v1_orig_resp
+
+        # Legacy run.json CAN be resumed under v1
+        meta_legacy_done = agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v1-res",
+            resume=True,
+            benchmark="v1",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_legacy_done["answered"] == 2
+        assert meta_legacy_done["benchmark"] == "v1"
+        assert meta_legacy_done["house_rules_sha256"] is None
+
+        # Explicit benchmark=null or tampered house_rules_sha256 on v1 is refused
+        for bad_patch in ({"benchmark": None}, {"house_rules_sha256": "deadbeef"}):
+            tampered = {**meta_legacy_done, **bad_patch}
+            tampered_bytes = (json.dumps(tampered, indent=2) + "\n").encode("utf-8")
+            (v1_dir / "run.json").write_bytes(tampered_bytes)
+            with pytest.raises(agent.AgentError):
+                agent.run_agent(
+                    root=ws["root"],
+                    model=models.NoAnswerModel(),
+                    split="dev",
+                    store_path=ws["store"],
+                    name="v1-res",
+                    resume=True,
+                    benchmark="v1",
+                    toolbox=FakeToolbox(lambda n, a: {}),
+                    clock=FakeClock(),
+                    git_info_fn=_fake_git_info,
+                )
+            assert (v1_dir / "run.json").read_bytes() == tampered_bytes
+
+    @pytest.mark.parametrize(
+        "bad_usage,expected_exc,expected_field,expected_in,expected_out",
+        [
+            (models.Usage(900, None), TypeError, "output_tokens", 900, None),  # type: ignore[arg-type]
+            (models.Usage(None, 300), TypeError, "input_tokens", None, 300),  # type: ignore[arg-type]
+            (models.Usage(900, False), TypeError, "output_tokens", 900, None),
+            (models.Usage(True, 300), TypeError, "input_tokens", None, 300),
+            (models.Usage(900, -1), ValueError, "output_tokens", 900, None),
+            (models.Usage(-1, 300), ValueError, "input_tokens", None, 300),
+            (models.Usage(900, 1.5), TypeError, "output_tokens", 900, None),  # type: ignore[arg-type]
+            (models.Usage(1.5, 300), TypeError, "input_tokens", None, 300),  # type: ignore[arg-type]
+            (models.Usage(900, "5"), TypeError, "output_tokens", 900, None),  # type: ignore[arg-type]
+            (models.Usage("5", 300), TypeError, "input_tokens", None, 300),  # type: ignore[arg-type]
+            (models.Usage(-1, -2), ValueError, "input_tokens", None, None),
+            (models.Usage(True, False), TypeError, "input_tokens", None, None),
+            (models.Usage(-1, None), ValueError, "input_tokens", None, None),  # type: ignore[arg-type]
+            (models.Usage(None, -1), TypeError, "input_tokens", None, None),  # type: ignore[arg-type]
+        ],
+    )
+    def test_p15_partial_valid_usage_combinations_preserved_across_resume(
+        self,
+        tmp_path: Path,
+        bad_usage: Any,
+        expected_exc: type[BaseException],
+        expected_field: str,
+        expected_in: int | None,
+        expected_out: int | None,
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "Q1"}, {"id": "q2", "question": "Q2"}],
+        )
+        run_name = "p15-partial"
+        # Q1 succeeds with (50, 10); Q2 fails with bad_usage
+        with pytest.raises(expected_exc):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.ScriptedModel(
+                    [
+                        models.ModelReply(text="A1", tool_calls=(), usage=models.Usage(50, 10)),
+                        models.ModelReply(text="A2", tool_calls=(), usage=bad_usage),
+                    ],
+                    name="p15-model",
+                ),
+                split="dev",
+                store_path=ws["store"],
+                name=run_name,
+                prompt_path=ws["prompt"],
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(step_s=0.05),
+                git_info_fn=_fake_git_info,
+            )
+
+        run_dir = ws["root"] / "runs" / run_name
+        events = _read_jsonl(run_dir / "events.jsonl")
+        err_ev = events[-1]
+        assert err_ev["kind"] == "error"
+        assert err_ev["content"]["error"].startswith(f"{expected_field} ")
+        if expected_in is None:
+            assert "input_tokens" not in err_ev
+        else:
+            assert err_ev["input_tokens"] == expected_in
+        if expected_out is None:
+            assert "output_tokens" not in err_ev
+        else:
+            assert err_ev["output_tokens"] == expected_out
+
+        meta_err = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        assert meta_err["input_tokens"] == 50 + (expected_in or 0)
+        assert meta_err["output_tokens"] == 10 + (expected_out or 0)
+
+        # Resume completes Q2 with (100, 25): valid partial count neither lost nor double-counted
+        meta_res = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel(
+                [models.ModelReply(text="A2", tool_calls=(), usage=models.Usage(100, 25))],
+                name="p15-model",
+            ),
+            split="dev",
+            store_path=ws["store"],
+            name=run_name,
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_res["input_tokens"] == 50 + (expected_in or 0) + 100
+        assert meta_res["output_tokens"] == 10 + (expected_out or 0) + 25
+
+        # Second resume (already complete) keeps exact same totals
+        meta_res2 = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel([], name="p15-model"),
+            split="dev",
+            store_path=ws["store"],
+            name=run_name,
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_res2["input_tokens"] == meta_res["input_tokens"]
+        assert meta_res2["output_tokens"] == meta_res["output_tokens"]

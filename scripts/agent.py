@@ -30,8 +30,13 @@ import models  # noqa: E402
 import tools  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BENCHMARK_VERSION = "v1"
-DEFAULT_PROMPT_REL = Path("prompts") / "agent_v1.md"
+DEFAULT_BENCHMARK = "v1"
+VALID_BENCHMARKS: frozenset[str] = frozenset({"v1", "v2"})
+DEFAULT_PROMPTS: dict[str, Path] = {
+    "v1": Path("prompts") / "agent_v1.md",
+    "v2": Path("prompts") / "agent_v2.md",
+}
+HOUSE_RULES_REL = Path("prompts") / "house_rules.md"
 VALID_SPLITS: frozenset[str] = frozenset({"dev", "exam"})
 DEFAULT_MAX_STEPS = 12
 DEFAULT_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
@@ -39,8 +44,10 @@ QUESTION_KEYS: frozenset[str] = frozenset({"id", "question"})
 RESPONSE_KEYS: frozenset[str] = frozenset({"id", "response"})
 RESUME_CHECK_KEYS: tuple[str, ...] = (
     "model",
+    "benchmark",
     "split",
     "prompt_sha256",
+    "house_rules_sha256",
     "questions_sha256",
     "store_sha256",
     "max_steps",
@@ -120,12 +127,22 @@ def _validate_token_count(field: str, value: Any) -> int:
     return value
 
 
-def _validate_usage(usage: Any) -> models.Usage:
+def _validate_usage(usage: Any) -> tuple[int | None, int | None, Exception | None]:
     if not isinstance(usage, models.Usage):
-        raise TypeError(f"usage must be Usage, got {type(usage).__name__}")
-    _validate_token_count("input_tokens", usage.input_tokens)
-    _validate_token_count("output_tokens", usage.output_tokens)
-    return usage
+        return None, None, TypeError(f"usage must be Usage, got {type(usage).__name__}")
+    first_err: Exception | None = None
+    in_tok: int | None = None
+    out_tok: int | None = None
+    try:
+        in_tok = _validate_token_count("input_tokens", usage.input_tokens)
+    except (TypeError, ValueError) as exc:
+        first_err = exc
+    try:
+        out_tok = _validate_token_count("output_tokens", usage.output_tokens)
+    except (TypeError, ValueError) as exc:
+        if first_err is None:
+            first_err = exc
+    return in_tok, out_tok, first_err
 
 
 def _sanitize_reply(reply: models.ModelReply) -> models.ModelReply:
@@ -200,7 +217,7 @@ def build_model(model_name: str) -> models.Model:
 
 
 def load_questions(questions_path: Path) -> list[tuple[str, str]]:
-    """Read and validate benchmark/v1/<split>/questions.jsonl."""
+    """Read and validate benchmark/<benchmark>/<split>/questions.jsonl."""
     if not questions_path.is_file():
         raise AgentError(f"missing questions file: {questions_path}")
 
@@ -263,7 +280,8 @@ class _RunRecorder:
         kind: str,
         content: Any,
         ms: int,
-        usage: models.Usage | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
     ) -> dict[str, Any]:
         self.seq += 1
         event: dict[str, Any] = {
@@ -282,11 +300,12 @@ class _RunRecorder:
         elif kind == "tool_error":
             self.tool_errors += 1
 
-        if usage is not None:
-            event["input_tokens"] = usage.input_tokens
-            event["output_tokens"] = usage.output_tokens
-            self.input_tokens += usage.input_tokens
-            self.output_tokens += usage.output_tokens
+        if input_tokens is not None:
+            event["input_tokens"] = input_tokens
+            self.input_tokens += input_tokens
+        if output_tokens is not None:
+            event["output_tokens"] = output_tokens
+            self.output_tokens += output_tokens
 
         with open(self.events_path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(_strict_json_dumps(event) + "\n")
@@ -403,9 +422,10 @@ def _validate_resume_meta(meta_path: Path, expected: dict[str, Any]) -> dict[str
         raise AgentError(f"expected JSON object in {meta_path}")
 
     for key in RESUME_CHECK_KEYS:
-        if existing.get(key) != expected[key]:
+        recorded = existing.get(key, DEFAULT_BENCHMARK if key == "benchmark" else None)
+        if recorded != expected[key]:
             raise AgentError(
-                f"cannot resume: {key} mismatch (recorded {existing.get(key)!r}, current {expected[key]!r})"
+                f"cannot resume: {key} mismatch (recorded {recorded!r}, current {expected[key]!r})"
             )
     if not isinstance(existing.get("started_utc"), str) or not existing["started_utc"]:
         raise AgentError(f"{meta_path}: missing valid 'started_utc'")
@@ -540,9 +560,12 @@ def _call_model_with_retry(
             raise
 
         elapsed_ms = _elapsed_ms(clock, t0)
-        valid_usage: models.Usage | None = None
+        in_tokens: int | None = None
+        out_tokens: int | None = None
         try:
-            valid_usage = _validate_usage(raw_reply.usage)
+            in_tokens, out_tokens, usage_err = _validate_usage(raw_reply.usage)
+            if usage_err is not None:
+                raise usage_err
             reply = _sanitize_reply(raw_reply)
             serialized_calls = [
                 {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
@@ -566,7 +589,8 @@ def _call_model_with_retry(
                     "tool_calls": requested_tools,
                 },
                 ms=elapsed_ms,
-                usage=valid_usage,
+                input_tokens=in_tokens,
+                output_tokens=out_tokens,
             )
             raise
         recorder.record_event(
@@ -575,7 +599,8 @@ def _call_model_with_retry(
             kind="model_reply",
             content=event_content,
             ms=elapsed_ms,
-            usage=reply.usage,
+            input_tokens=in_tokens,
+            output_tokens=out_tokens,
         )
         return reply
 
@@ -717,6 +742,7 @@ def _build_run_metadata(
 
 def _prepare_run_inputs(
     root: Path,
+    benchmark: str,
     split: str,
     store_path: Path,
     name: str,
@@ -724,7 +750,9 @@ def _prepare_run_inputs(
     limit: int | None,
     confirm_exam: bool,
     max_steps: int,
-) -> tuple[str, Path, str, Path, list[tuple[str, str]]]:
+) -> tuple[str, Path, str, str | None, Path, list[tuple[str, str]]]:
+    if benchmark not in VALID_BENCHMARKS:
+        raise AgentError(f"invalid benchmark {benchmark!r}; expected 'v1' or 'v2'")
     if split not in VALID_SPLITS:
         raise AgentError(f"invalid split {split!r}; expected 'dev' or 'exam'")
     if split == "exam" and not confirm_exam:
@@ -737,16 +765,27 @@ def _prepare_run_inputs(
     if not store_path.is_file():
         raise AgentError(f"missing store database: {store_path}")
 
-    resolved_prompt = root / DEFAULT_PROMPT_REL if prompt_path is None else prompt_path
+    resolved_prompt = root / DEFAULT_PROMPTS[benchmark] if prompt_path is None else prompt_path
     if not resolved_prompt.is_file():
         raise AgentError(f"missing prompt file: {resolved_prompt}")
     prompt_text = resolved_prompt.read_text(encoding="utf-8")
     if not prompt_text.strip():
         raise AgentError(f"empty prompt file: {resolved_prompt}")
 
-    questions_path = root / "benchmark" / BENCHMARK_VERSION / split / "questions.jsonl"
+    house_rules_sha256: str | None = None
+    if benchmark == "v2":
+        house_rules_path = root / HOUSE_RULES_REL
+        if not house_rules_path.is_file():
+            raise AgentError(f"missing house rules file: {house_rules_path}")
+        house_rules_text = house_rules_path.read_text(encoding="utf-8")
+        if not house_rules_text.strip():
+            raise AgentError(f"empty house rules file: {house_rules_path}")
+        prompt_text = f"{prompt_text.rstrip()}\n\n{house_rules_text}"
+        house_rules_sha256 = _sha256_file(house_rules_path)
+
+    questions_path = root / "benchmark" / benchmark / split / "questions.jsonl"
     all_questions = load_questions(questions_path)
-    return run_name, resolved_prompt, prompt_text, questions_path, all_questions
+    return run_name, resolved_prompt, prompt_text, house_rules_sha256, questions_path, all_questions
 
 
 def _init_run_state(
@@ -815,10 +854,18 @@ def run_agent(
     clock: Callable[[], float] = time.perf_counter,
     toolbox: Any = None,
     git_info_fn: Callable[[Path], tuple[str, bool]] = get_git_info,
+    benchmark: str = DEFAULT_BENCHMARK,
 ) -> dict[str, Any]:
     """Run the agent over a benchmark split, recording events, responses, and metadata."""
-    run_name, resolved_prompt, prompt_text, questions_path, all_questions = _prepare_run_inputs(
-        root=root, split=split, store_path=store_path, name=name,
+    (
+        run_name,
+        resolved_prompt,
+        prompt_text,
+        house_rules_sha256,
+        questions_path,
+        all_questions,
+    ) = _prepare_run_inputs(
+        root=root, benchmark=benchmark, split=split, store_path=store_path, name=name,
         prompt_path=prompt_path, limit=limit, confirm_exam=confirm_exam, max_steps=max_steps,
     )
     target_questions = all_questions[:limit]
@@ -826,9 +873,11 @@ def run_agent(
     current_meta: dict[str, Any] = {
         "name": run_name,
         "model": model.name,
+        "benchmark": benchmark,
         "split": split,
         "prompt_file": _prompt_display_path(resolved_prompt, root),
         "prompt_sha256": _sha256_file(resolved_prompt),
+        "house_rules_sha256": house_rules_sha256,
         "questions_sha256": _sha256_file(questions_path),
         "store_sha256": _sha256_file(store_path),
         "code_commit": code_commit,
@@ -895,6 +944,12 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="Run the agent on a benchmark split.")
+    run_parser.add_argument(
+        "--benchmark",
+        default=DEFAULT_BENCHMARK,
+        choices=["v1", "v2"],
+        help="Benchmark version (default: v1).",
+    )
     run_parser.add_argument("--model", required=True, help="Model name (e.g. 'no-answer').")
     run_parser.add_argument("--split", required=True, choices=["dev", "exam"])
     run_parser.add_argument("--store", required=True, help="Path to DuckDB store.")
@@ -925,6 +980,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
             limit=args.limit,
             resume=args.resume,
             confirm_exam=args.confirm_exam,
+            benchmark=args.benchmark,
         )
     except (AgentError, models.ModelError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

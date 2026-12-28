@@ -1611,3 +1611,162 @@ def test_cli_script_entrypoint_refuses_missing_required_args() -> None:
         check=False,
     )
     assert proc.returncode == 2
+
+
+def test_benchmark_v1_v2_default_and_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    v1_dir = tmp_path / "benchmark" / "v1" / "dev"
+    v2_dir = tmp_path / "benchmark" / "v2" / "dev"
+    v3_dir = tmp_path / "benchmark" / "v3" / "dev"
+    for d in (v1_dir, v2_dir, v3_dir):
+        d.mkdir(parents=True)
+
+    q_v1 = [
+        {
+            "id": "v1-q1",
+            "question": "According to the 10-K filing of ACME (CIK 1001), what were its total assets at 2025-12-31?",
+        }
+    ]
+    q_v2 = [
+        {
+            "id": "v2-q1",
+            "question": "According to the consolidated 2025 annual statements (DFP) of BETA S.A. (CNPJ 11.111.111/0001-11), what were its total current assets at 2025-12-31?",
+        },
+        {
+            "id": "v2-q2",
+            "question": "Unparseable v2 phrasing for ACME.",
+        },
+    ]
+    (v1_dir / "questions.jsonl").write_text(
+        "".join(json.dumps(q) + "\n" for q in q_v1), encoding="utf-8", newline="\n"
+    )
+    (v2_dir / "questions.jsonl").write_text(
+        "".join(json.dumps(q) + "\n" for q in q_v2), encoding="utf-8", newline="\n"
+    )
+    (v3_dir / "questions.jsonl").write_text(
+        json.dumps({"id": "v3-q1", "question": "Total assets of ACME (CIK 1001) at 2025-12-31?"}) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    db_path = tmp_path / "store.duckdb"
+    _build_tiny_store(db_path)
+
+    # Default (omitted --benchmark) matches --benchmark v1 byte-for-byte
+    out_def = tmp_path / "lex_default.jsonl"
+    out_v1 = tmp_path / "lex_v1.jsonl"
+    assert (
+        baseline.main(
+            ["--system", "lexical", "--split", "dev", "--store", str(db_path), "--out", str(out_def)],
+            root=tmp_path,
+        )
+        == 0
+    )
+    assert (
+        baseline.main(
+            [
+                "--benchmark",
+                "v1",
+                "--system",
+                "lexical",
+                "--split",
+                "dev",
+                "--store",
+                str(db_path),
+                "--out",
+                str(out_v1),
+            ],
+            root=tmp_path,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert out_def.read_bytes() == out_v1.read_bytes()
+    v1_rows = [json.loads(ln) for ln in out_v1.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in v1_rows] == ["v1-q1"]
+    assert grade.parse_response(v1_rows[0]["response"]).value == "5000"
+
+    # --benchmark v2 reads benchmark/v2/dev/questions.jsonl for both floor and lexical
+    out_v2_floor = tmp_path / "floor_v2.jsonl"
+    assert (
+        baseline.main(
+            [
+                "--benchmark",
+                "v2",
+                "--system",
+                "floor",
+                "--split",
+                "dev",
+                "--store",
+                str(tmp_path / "unused.duckdb"),
+                "--out",
+                str(out_v2_floor),
+            ],
+            root=tmp_path,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    v2_floor_rows = [json.loads(ln) for ln in out_v2_floor.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in v2_floor_rows] == ["v2-q1", "v2-q2"]
+    assert all(grade.parse_response(r["response"]).status == "no_answer" for r in v2_floor_rows)
+
+    out_v2_lex = tmp_path / "lex_v2.jsonl"
+    assert (
+        baseline.main(
+            [
+                "--benchmark",
+                "v2",
+                "--system",
+                "lexical",
+                "--split",
+                "dev",
+                "--store",
+                str(db_path),
+                "--out",
+                str(out_v2_lex),
+            ],
+            root=tmp_path,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    v2_lex_rows = {
+        json.loads(ln)["id"]: grade.parse_response(json.loads(ln)["response"])
+        for ln in out_v2_lex.read_text(encoding="utf-8").splitlines()
+    }
+    assert v2_lex_rows["v2-q1"].status == "answered" and v2_lex_rows["v2-q1"].value == "250000"
+    assert v2_lex_rows["v2-q2"].status == "no_answer"
+
+    # Direct run_baseline default and benchmark="v2"
+    out_api_v2 = tmp_path / "api_v2.jsonl"
+    assert baseline.run_baseline(tmp_path, "floor", "dev", db_path, out_api_v2, False, False, benchmark="v2") == 2
+    assert out_api_v2.read_bytes() == out_v2_floor.read_bytes()
+
+    # Invalid benchmark raises BaselineError even when benchmark/v3 folder exists on disk
+    for bad_bench in ("v3", "", "v0"):
+        with pytest.raises(baseline.BaselineError):
+            baseline.run_baseline(
+                tmp_path, "floor", "dev", db_path, tmp_path / f"bad_{bad_bench}.jsonl", False, False, benchmark=bad_bench
+            )
+    assert not (tmp_path / "bad_v3.jsonl").exists()
+
+    # CLI rejects invalid --benchmark
+    with pytest.raises(SystemExit) as exc:
+        baseline.main(
+            [
+                "--benchmark",
+                "v3",
+                "--system",
+                "floor",
+                "--split",
+                "dev",
+                "--store",
+                str(db_path),
+                "--out",
+                str(tmp_path / "cli_v3.jsonl"),
+            ],
+            root=tmp_path,
+        )
+    assert exc.value.code == 2
