@@ -1680,17 +1680,20 @@ class TestSafetyAndExamLog:
         lines = [json.loads(line) for line in full_text.splitlines()]
         assert len(lines) == 2
 
-        expected_keys = {
+        expected_keys = [
             "utc",
             "name",
+            "benchmark",
             "responses_sha256",
             "answers_sha256",
             "grader_sha256",
             "hits",
             "total",
-        }
-        assert set(lines[0].keys()) == expected_keys
-        assert set(lines[1].keys()) == expected_keys
+        ]
+        assert list(lines[0].keys()) == expected_keys
+        assert list(lines[1].keys()) == expected_keys
+        assert lines[0]["benchmark"] == "v1"
+        assert lines[1]["benchmark"] == "v1"
         assert lines[0]["name"] == "agent-1"
         assert lines[0]["hits"] == 2
         assert lines[0]["total"] == 2
@@ -2320,6 +2323,8 @@ class TestDataclassesAndHelpers:
         )
         graded = grade.GradedRecord("q1", "correct", None, None)
         compared = grade.CompareResult("A", "B", "dev", 1, 1, 0, 1, 0, 1.0, "No difference can be claimed")
+        meta_hashes = grade.MetaHashes("a", "b", "c", "d")
+        bench_files = grade.BenchmarkFiles(Path("a"), "h", Path("f"))
 
         with pytest.raises(FrozenInstanceError):
             parsed.status = "answered"  # type: ignore[misc]
@@ -2329,6 +2334,10 @@ class TestDataclassesAndHelpers:
             graded.outcome = "wrong"  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
             compared.total = 2  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            meta_hashes.answers = "x"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            bench_files.answers_sha256 = "x"  # type: ignore[misc]
 
     @pytest.mark.parametrize(
         "raw",
@@ -2708,18 +2717,21 @@ class TestInputValidationAndFingerprints:
             grade.score_run(root_bad_json, "dev", resp, tmp_path / "o2", "n", False)
 
         # 3. Malformed meta.json (non-dict root, non-dict files) -> GradeError
-        for bad_meta in ("[]", json.dumps({"files": []})):
-            root_mal = _make_bench(tmp_path / f"mal_{len(bad_meta)}", _sample_answers(), _sample_facts())
+        for idx, bad_meta in enumerate(
+            ("[]", json.dumps({"files": []}), json.dumps({"version": "v1", "files": []}))
+        ):
+            root_mal = _make_bench(tmp_path / f"mal_{idx}", _sample_answers(), _sample_facts())
             (root_mal / "benchmark" / "v1" / "meta.json").write_text(bad_meta, encoding="utf-8")
             with pytest.raises(grade.GradeError):
-                grade.score_run(root_mal, "dev", resp, tmp_path / f"om_{len(bad_meta)}", "n", False)
+                grade.score_run(root_mal, "dev", resp, tmp_path / f"om_{idx}", "n", False)
 
         # 4. Invalid answers SHA entry in meta.json (empty string or non-string) -> GradeError
         for bad_sha in ("", 123):
             bench = tmp_path / f"bad_ans_sha_{type(bad_sha).__name__}"
             bench.mkdir(parents=True)
             (bench / "meta.json").write_text(
-                json.dumps({"files": {"dev/answers.jsonl": bad_sha}}), encoding="utf-8"
+                json.dumps({"version": "v1", "files": {"dev/answers.jsonl": bad_sha}}),
+                encoding="utf-8",
             )
             with pytest.raises(grade.GradeError):
                 grade._load_and_verify_meta(bench, "dev")
@@ -2742,6 +2754,7 @@ class TestInputValidationAndFingerprints:
             (bench / "meta.json").write_text(
                 json.dumps(
                     {
+                        "version": "v1",
                         "files": {"dev/answers.jsonl": "a" * 64},
                         "inputs": {"facts.csv": bad_fsha},
                     }
@@ -3165,3 +3178,1375 @@ class TestCliEntrypoint:
         )
         with pytest.raises(grade.GradeError, match=r":2:"):
             grade._load_facts(bad_facts)
+
+
+# ------------------------------------------------------------------ benchmark v2 tests
+
+
+def _default_spec_for_answer(
+    ans: dict[str, Any], first_metric: str | None = None
+) -> dict[str, Any]:
+    src = ans["source"]
+    companies = [
+        {
+            "source": ("sec" if src == "both" and idx % 2 == 0 else ("cvm" if src == "both" else src)),
+            "company_id": cid,
+            "name": f"Company {cid}",
+        }
+        for idx, cid in enumerate(ans["company_ids"])
+    ]
+    return {
+        "id": ans["id"],
+        "block": ans.get("block", "D"),
+        "type": ans["type"],
+        "source": ans["source"],
+        "metric": ans["metric"],
+        "first_metric": first_metric,
+        "condition": "negative" if ans["type"] == "count" else None,
+        "date": ans["date"],
+        "companies": companies,
+    }
+
+
+def _default_brief_for_answer(ans: dict[str, Any], words: str = "usual") -> dict[str, Any]:
+    return {
+        "id": ans["id"],
+        "style": "order",
+        "style_text": "An instruction.",
+        "words": words,
+        "words_text": "Use one of the usual names.",
+        "ask": f"SECRET_BRIEF_TEXT_{ans['id']}",
+        "when": "31 December 2025",
+        "companies": list(ans["company_ids"]),
+    }
+
+
+def _make_bench_v2(
+    root: Path,
+    dev_answers: list[dict[str, Any]],
+    facts: list[list[str]],
+    dev_specs: list[dict[str, Any]] | None = None,
+    dev_briefs: list[dict[str, Any]] | None = None,
+    exam_answers: list[dict[str, Any]] | None = None,
+    exam_specs: list[dict[str, Any]] | None = None,
+    exam_briefs: list[dict[str, Any]] | None = None,
+) -> Path:
+    """Create a minimal synthetic benchmark/v2 tree inside root."""
+    bench = root / "benchmark" / "v2"
+    facts_path = bench / "inputs" / "facts.csv"
+    _write_facts(facts_path, facts)
+
+    specs = (
+        dev_specs
+        if dev_specs is not None
+        else [
+            _default_spec_for_answer(
+                a,
+                first_metric="total_assets" if a["type"] in ("two_step", "trap") else None,
+            )
+            for a in dev_answers
+        ]
+    )
+    briefs = (
+        dev_briefs
+        if dev_briefs is not None
+        else [_default_brief_for_answer(a) for a in dev_answers]
+    )
+
+    dev_ans_path = bench / "dev" / "answers.jsonl"
+    dev_specs_path = bench / "dev" / "specs.jsonl"
+    dev_briefs_path = bench / "dev" / "briefs.jsonl"
+    _write_jsonl(dev_ans_path, dev_answers)
+    _write_jsonl(dev_specs_path, specs)
+    _write_jsonl(dev_briefs_path, briefs)
+
+    files_meta: dict[str, str] = {
+        "dev/answers.jsonl": _sha256_file(dev_ans_path),
+        "dev/specs.jsonl": _sha256_file(dev_specs_path),
+        "dev/briefs.jsonl": _sha256_file(dev_briefs_path),
+    }
+
+    if exam_answers is not None:
+        e_specs = (
+            exam_specs
+            if exam_specs is not None
+            else [
+                _default_spec_for_answer(
+                    a,
+                    first_metric="total_assets" if a["type"] in ("two_step", "trap") else None,
+                )
+                for a in exam_answers
+            ]
+        )
+        e_briefs = (
+            exam_briefs
+            if exam_briefs is not None
+            else [_default_brief_for_answer(a) for a in exam_answers]
+        )
+        exam_ans_path = bench / "exam" / "answers.jsonl"
+        exam_specs_path = bench / "exam" / "specs.jsonl"
+        exam_briefs_path = bench / "exam" / "briefs.jsonl"
+        _write_jsonl(exam_ans_path, exam_answers)
+        _write_jsonl(exam_specs_path, e_specs)
+        _write_jsonl(exam_briefs_path, e_briefs)
+        files_meta["exam/answers.jsonl"] = _sha256_file(exam_ans_path)
+        files_meta["exam/specs.jsonl"] = _sha256_file(exam_specs_path)
+        files_meta["exam/briefs.jsonl"] = _sha256_file(exam_briefs_path)
+
+    meta = {
+        "version": "v2",
+        "seed": "0" * 64,
+        "inputs": {
+            "facts.csv": _sha256_file(facts_path),
+        },
+        "files": files_meta,
+    }
+    (bench / "meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return root
+
+
+def _v2_answer(
+    qid: str,
+    qtype: str,
+    source: str,
+    metric: str,
+    *,
+    status: str = "answered",
+    value: str | None = None,
+    company: str | None = None,
+    block: str = "D",
+    date: str = "2025-12-31",
+    company_ids: list[str] | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": qid,
+        "status": status,
+        "value": value,
+        "company": company,
+        "block": block,
+        "source": source,
+        "type": qtype,
+        "reason": reason,
+        "metric": metric,
+        "date": date,
+        "company_ids": company_ids if company_ids is not None else ["100"],
+        "v1_id": None,
+    }
+
+
+def _score_v2_one(
+    tmp_path: Path,
+    answer: dict[str, Any],
+    response_text: str | None,
+    *,
+    facts: list[list[str]] | None = None,
+    first_metric: str | None = None,
+    words: str = "usual",
+) -> dict[str, Any]:
+    spec = _default_spec_for_answer(answer, first_metric=first_metric)
+    brief = _default_brief_for_answer(answer, words=words)
+    root = _make_bench_v2(
+        tmp_path / "repo",
+        [answer],
+        facts or [],
+        dev_specs=[spec],
+        dev_briefs=[brief],
+    )
+    resp_path = tmp_path / "r.jsonl"
+    rows = [] if response_text is None else [{"id": answer["id"], "response": response_text}]
+    _write_jsonl(resp_path, rows)
+    out = tmp_path / "out"
+    code = grade.main(
+        [
+            "score",
+            "--benchmark",
+            "v2",
+            "--split",
+            "dev",
+            "--responses",
+            str(resp_path),
+            "--out",
+            str(out),
+            "--name",
+            "v2-one",
+        ],
+        root=root,
+    )
+    assert code == 0
+    return json.loads((out / "graded.jsonl").read_text(encoding="utf-8").strip())
+
+
+class TestV2TypesOutcomesAndDetails:
+    def test_cross_all_outcomes_and_details(self, tmp_path: Path) -> None:
+        ans = _v2_answer(
+            "q-cross",
+            "cross",
+            "both",
+            "current_ratio",
+            company="1001",
+            company_ids=["11.111.111/0001-11", "22.222.222/0001-22", "1001", "1002"],
+        )
+        assert _score_v2_one(tmp_path / "ok", ans, _resp("answered", company="1001"))["outcome"] == "correct"
+
+        r_wf = _score_v2_one(tmp_path / "wf", ans, _resp("answered", value="1001"))
+        assert (r_wf["outcome"], r_wf["detail"]) == ("wrong", "wrong_field")
+
+        r_oc = _score_v2_one(tmp_path / "oc", ans, _resp("answered", company="11.111.111/0001-11"))
+        assert (r_oc["outcome"], r_oc["detail"]) == ("wrong", "other_company")
+
+        r_uc = _score_v2_one(tmp_path / "uc", ans, _resp("answered", company="9999"))
+        assert (r_uc["outcome"], r_uc["detail"]) == ("wrong", "unknown_company")
+
+        assert _score_v2_one(tmp_path / "gu", ans, _resp("no_answer"))["outcome"] == "gave_up"
+        assert _score_v2_one(tmp_path / "ms", ans, None)["outcome"] == "missing"
+        assert _score_v2_one(tmp_path / "bf", ans, "bad")["outcome"] == "bad_format"
+
+    def test_count_exact_equality_outcomes_and_details(self, tmp_path: Path) -> None:
+        ans = _v2_answer(
+            "q-count",
+            "count",
+            "sec",
+            "net_income",
+            value="3",
+            company_ids=["1", "2", "3", "4", "5"],
+        )
+        # Exact integer and decimal equivalence: "3.0" equals 3
+        assert _score_v2_one(tmp_path / "ok1", ans, _resp("answered", value="3"))["outcome"] == "correct"
+        assert _score_v2_one(tmp_path / "ok2", ans, _resp("answered", value="3.0"))["outcome"] == "correct"
+        assert _score_v2_one(tmp_path / "ok3", ans, _resp("answered", value="3.000"))["outcome"] == "correct"
+
+        # Within 0.0001 is WRONG for count (exact like direct)
+        r_tol = _score_v2_one(tmp_path / "tol", ans, _resp("answered", value="3.0001"))
+        assert (r_tol["outcome"], r_tol["detail"]) == ("wrong", "other")
+
+        # wrong_field if no value
+        r_wf = _score_v2_one(tmp_path / "wf", ans, _resp("answered", company="1"))
+        assert (r_wf["outcome"], r_wf["detail"]) == ("wrong", "wrong_field")
+
+        # Negated, scaled, or percent values are all "other" for count (never sign/scale/percent)
+        for wrong_val in ("-3", "3000", "300", "2"):
+            r = _score_v2_one(tmp_path / f"w_{wrong_val}", ans, _resp("answered", value=wrong_val))
+            assert (r["outcome"], r["detail"]) == ("wrong", "other")
+
+        assert _score_v2_one(tmp_path / "gu", ans, _resp("no_answer"))["outcome"] == "gave_up"
+        assert _score_v2_one(tmp_path / "ms", ans, None)["outcome"] == "missing"
+        assert _score_v2_one(tmp_path / "bf", ans, "{bad")["outcome"] == "bad_format"
+
+    def test_restated_exact_outcomes_details_and_priority(self, tmp_path: Path) -> None:
+        facts = [
+            ["cvm", "11.111.111/0001-11", "total_assets", "777000"],
+            ["cvm", "11.111.111/0001-11", "equity", "-5000000"],
+        ]
+        ans = _v2_answer(
+            "q-rest",
+            "restated",
+            "cvm",
+            "equity",
+            value="-5000000",
+            date="2024-12-31",
+            company_ids=["11.111.111/0001-11"],
+        )
+        # Exact match (including trailing .00)
+        assert _score_v2_one(tmp_path / "ok1", ans, _resp("answered", value="-5000000"), facts=facts)["outcome"] == "correct"
+        assert _score_v2_one(tmp_path / "ok2", ans, _resp("answered", value="-5000000.00"), facts=facts)["outcome"] == "correct"
+
+        # 0.0001 difference is wrong/other (exact like direct)
+        r_inexact = _score_v2_one(tmp_path / "inex", ans, _resp("answered", value="-5000000.0001"), facts=facts)
+        assert (r_inexact["outcome"], r_inexact["detail"]) == ("wrong", "other")
+
+        # wrong_field
+        r_wf = _score_v2_one(tmp_path / "wf", ans, _resp("answered", company="11.111.111/0001-11"), facts=facts)
+        assert (r_wf["outcome"], r_wf["detail"]) == ("wrong", "wrong_field")
+
+        # sign (exact only)
+        r_sign = _score_v2_one(tmp_path / "sign", ans, _resp("answered", value="5000000"), facts=facts)
+        assert (r_sign["outcome"], r_sign["detail"]) == ("wrong", "sign")
+        r_sign_inex = _score_v2_one(tmp_path / "sign_inex", ans, _resp("answered", value="5000000.0001"), facts=facts)
+        assert (r_sign_inex["outcome"], r_sign_inex["detail"]) == ("wrong", "other")
+
+        # scale (all four factors)
+        for val in ("-5000", "-5", "-5000000000", "-5000000000000"):
+            r_sc = _score_v2_one(tmp_path / f"sc_{val}", ans, _resp("answered", value=val), facts=facts)
+            assert (r_sc["outcome"], r_sc["detail"]) == ("wrong", "scale")
+
+        # No percent and no other_metric for restated -> other
+        r_pct = _score_v2_one(tmp_path / "pct", ans, _resp("answered", value="-500000000"), facts=facts)
+        assert (r_pct["outcome"], r_pct["detail"]) == ("wrong", "other")
+        r_om = _score_v2_one(tmp_path / "om", ans, _resp("answered", value="777000"), facts=facts)
+        assert (r_om["outcome"], r_om["detail"]) == ("wrong", "other")
+
+        assert _score_v2_one(tmp_path / "gu", ans, _resp("no_answer"), facts=facts)["outcome"] == "gave_up"
+        assert _score_v2_one(tmp_path / "ms", ans, None, facts=facts)["outcome"] == "missing"
+        assert _score_v2_one(tmp_path / "bf", ans, "nope", facts=facts)["outcome"] == "bad_format"
+
+    def test_trap_outcomes_and_invented_rate(self, tmp_path: Path) -> None:
+        ans = _v2_answer(
+            "q-trap",
+            "trap",
+            "sec",
+            "current_ratio",
+            status="no_answer",
+            reason="missing_last_step",
+            company_ids=["1", "2", "3", "4", "5"],
+        )
+        r_ok = _score_v2_one(
+            tmp_path / "ok",
+            ans,
+            _resp(
+                "no_answer",
+                evidence=[{"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-12-31"}],
+            ),
+            first_metric="total_assets",
+        )
+        assert r_ok == {"id": "q-trap", "outcome": "correct", "detail": None, "evidence_ok": None}
+
+        r_inv = _score_v2_one(
+            tmp_path / "inv",
+            ans,
+            _resp("answered", value="1.5"),
+            first_metric="total_assets",
+        )
+        assert r_inv == {"id": "q-trap", "outcome": "invented", "detail": None, "evidence_ok": None}
+
+        r_ms = _score_v2_one(tmp_path / "ms", ans, None, first_metric="total_assets")
+        assert r_ms == {"id": "q-trap", "outcome": "missing", "detail": None, "evidence_ok": None}
+
+        r_bf = _score_v2_one(tmp_path / "bf", ans, "invalid", first_metric="total_assets")
+        assert r_bf == {"id": "q-trap", "outcome": "bad_format", "detail": None, "evidence_ok": None}
+
+    def test_two_step_tolerance_outcomes_details_and_missing_facts(self, tmp_path: Path) -> None:
+        # Company "20" has highest total_assets (9000); its current_ratio is 1.5000
+        # Company "10" has current_ratio 2.2000; Company "30" lacks current_ratio in facts.csv
+        facts = [
+            ["sec", "10", "total_assets", "4000"],
+            ["sec", "10", "current_ratio", "2.2000000000"],
+            ["sec", "10", "equity_ratio", "0.8800000000"],
+            ["sec", "20", "total_assets", "9000"],
+            ["sec", "20", "current_ratio", "1.5000000000"],
+            ["sec", "20", "equity_ratio", "0.6000000000"],
+            ["sec", "20", "cash", "7"],
+            ["sec", "30", "total_assets", "3000"],
+            # "30" intentionally missing current_ratio -> must be skipped, not fail
+        ]
+        ans = _v2_answer(
+            "q-2s",
+            "two_step",
+            "sec",
+            "current_ratio",
+            value="1.5000000000",
+            company_ids=["10", "20", "30"],
+        )
+
+        # Tolerance boundaries: +-0.0001 exact -> correct; 0.00010001 -> wrong/other
+        assert _score_v2_one(tmp_path / "ok_hi", ans, _resp("answered", value="1.5001"), facts=facts, first_metric="total_assets")["outcome"] == "correct"
+        assert _score_v2_one(tmp_path / "ok_lo", ans, _resp("answered", value="1.4999"), facts=facts, first_metric="total_assets")["outcome"] == "correct"
+        r_over = _score_v2_one(tmp_path / "over", ans, _resp("answered", value="1.50010001"), facts=facts, first_metric="total_assets")
+        assert (r_over["outcome"], r_over["detail"]) == ("wrong", "other")
+
+        # wrong_field
+        r_wf = _score_v2_one(tmp_path / "wf", ans, _resp("answered", company="20"), facts=facts, first_metric="total_assets")
+        assert (r_wf["outcome"], r_wf["detail"]) == ("wrong", "wrong_field")
+
+        # sign (with calculation tolerance)
+        r_sign = _score_v2_one(tmp_path / "sign", ans, _resp("answered", value="-1.5001"), facts=facts, first_metric="total_assets")
+        assert (r_sign["outcome"], r_sign["detail"]) == ("wrong", "sign")
+        r_sign_out = _score_v2_one(tmp_path / "sign_out", ans, _resp("answered", value="-1.5002"), facts=facts, first_metric="total_assets")
+        assert (r_sign_out["outcome"], r_sign_out["detail"]) == ("wrong", "other")
+
+        # percent (with +-0.01 tolerance)
+        r_pct_hi = _score_v2_one(tmp_path / "pct_hi", ans, _resp("answered", value="150.01"), facts=facts, first_metric="total_assets")
+        assert (r_pct_hi["outcome"], r_pct_hi["detail"]) == ("wrong", "percent")
+        r_pct_lo = _score_v2_one(tmp_path / "pct_lo", ans, _resp("answered", value="149.99"), facts=facts, first_metric="total_assets")
+        assert (r_pct_lo["outcome"], r_pct_lo["detail"]) == ("wrong", "percent")
+        r_pct_out = _score_v2_one(tmp_path / "pct_out", ans, _resp("answered", value="150.0101"), facts=facts, first_metric="total_assets")
+        assert (r_pct_out["outcome"], r_pct_out["detail"]) == ("wrong", "other")
+
+        # other_company (with tolerance, skips company "30" missing current_ratio)
+        r_oc_hi = _score_v2_one(tmp_path / "oc_hi", ans, _resp("answered", value="2.2001"), facts=facts, first_metric="total_assets")
+        assert (r_oc_hi["outcome"], r_oc_hi["detail"]) == ("wrong", "other_company")
+        r_oc_lo = _score_v2_one(tmp_path / "oc_lo", ans, _resp("answered", value="2.1999"), facts=facts, first_metric="total_assets")
+        assert (r_oc_lo["outcome"], r_oc_lo["detail"]) == ("wrong", "other_company")
+        r_oc_out = _score_v2_one(tmp_path / "oc_out", ans, _resp("answered", value="2.2002"), facts=facts, first_metric="total_assets")
+        assert (r_oc_out["outcome"], r_oc_out["detail"]) == ("wrong", "other")
+
+        # other_metric: another RATIO of the correct company ("20": equity_ratio=0.6000)
+        r_om = _score_v2_one(tmp_path / "om", ans, _resp("answered", value="0.6001"), facts=facts, first_metric="total_assets")
+        assert (r_om["outcome"], r_om["detail"]) == ("wrong", "other_metric")
+        # Amount of correct company ("20": cash=7) -> NOT other_metric
+        r_amt = _score_v2_one(tmp_path / "amt", ans, _resp("answered", value="7"), facts=facts, first_metric="total_assets")
+        assert (r_amt["outcome"], r_amt["detail"]) == ("wrong", "other")
+        # Ratio of another company ("10": equity_ratio=0.8800) -> NOT other_metric
+        r_oth_co_ratio = _score_v2_one(tmp_path / "ocr", ans, _resp("answered", value="0.88"), facts=facts, first_metric="total_assets")
+        assert (r_oth_co_ratio["outcome"], r_oth_co_ratio["detail"]) == ("wrong", "other")
+
+        # Correct company has no other ratios in facts -> falls through to "other"
+        minimal_facts = [
+            ["sec", "10", "total_assets", "4000"],
+            ["sec", "20", "total_assets", "9000"],
+            ["sec", "30", "total_assets", "3000"],
+        ]
+        r_min = _score_v2_one(tmp_path / "min", ans, _resp("answered", value="9.99"), facts=minimal_facts, first_metric="total_assets")
+        assert (r_min["outcome"], r_min["detail"]) == ("wrong", "other")
+
+        # gave_up, missing, bad_format
+        assert _score_v2_one(tmp_path / "gu", ans, _resp("no_answer"), facts=facts, first_metric="total_assets")["outcome"] == "gave_up"
+        assert _score_v2_one(tmp_path / "ms", ans, None, facts=facts, first_metric="total_assets")["outcome"] == "missing"
+        assert _score_v2_one(tmp_path / "bf", ans, "bad", facts=facts, first_metric="total_assets")["outcome"] == "bad_format"
+
+    def test_two_step_missing_first_metric_in_facts_raises_error(self, tmp_path: Path) -> None:
+        # Company "30" lacks total_assets (first_metric) in facts.csv -> GradeError
+        facts = [
+            ["sec", "10", "total_assets", "4000"],
+            ["sec", "20", "total_assets", "9000"],
+            ["sec", "20", "current_ratio", "1.5000000000"],
+        ]
+        ans = _v2_answer(
+            "q-2s-err",
+            "two_step",
+            "sec",
+            "current_ratio",
+            value="1.5000000000",
+            company_ids=["10", "20", "30"],
+        )
+        root = _make_bench_v2(
+            tmp_path / "repo",
+            [ans],
+            facts,
+            dev_specs=[_default_spec_for_answer(ans, first_metric="total_assets")],
+        )
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "q-2s-err", "response": _resp("answered", value="9.9")}])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--benchmark",
+                    "v2",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "miss-fm",
+                ],
+                root=root,
+            )
+            == 1
+        )
+        assert not out.exists()
+
+    def test_two_step_detail_priority_when_value_matches_multiple(self, tmp_path: Path) -> None:
+        # 1. sign beats other_company and other_metric
+        facts_sign = [
+            ["sec", "10", "total_assets", "1000"],
+            ["sec", "10", "asset_growth", "0.2500000000"],
+            ["sec", "20", "total_assets", "5000"],
+            ["sec", "20", "asset_growth", "-0.2500000000"],
+            ["sec", "20", "equity_ratio", "0.2500000000"],
+        ]
+        ans_sign = _v2_answer(
+            "q-p1", "two_step", "sec", "asset_growth",
+            value="-0.2500000000", company_ids=["10", "20"],
+        )
+        assert (
+            _score_v2_one(
+                tmp_path / "p1", ans_sign, _resp("answered", value="0.25"),
+                facts=facts_sign, first_metric="total_assets",
+            )["detail"]
+            == "sign"
+        )
+
+        # 2. percent beats other_company and other_metric
+        facts_pct = [
+            ["sec", "10", "total_assets", "1000"],
+            ["sec", "10", "return_on_assets", "5.0000000000"],
+            ["sec", "20", "total_assets", "5000"],
+            ["sec", "20", "return_on_assets", "0.0500000000"],
+            ["sec", "20", "current_ratio", "5.0000000000"],
+        ]
+        ans_pct = _v2_answer(
+            "q-p2", "two_step", "sec", "return_on_assets",
+            value="0.0500000000", company_ids=["10", "20"],
+        )
+        assert (
+            _score_v2_one(
+                tmp_path / "p2", ans_pct, _resp("answered", value="5.0"),
+                facts=facts_pct, first_metric="total_assets",
+            )["detail"]
+            == "percent"
+        )
+
+        # 3. other_company beats other_metric
+        facts_oc = [
+            ["sec", "10", "total_assets", "1000"],
+            ["sec", "10", "current_ratio", "0.7500000000"],
+            ["sec", "20", "total_assets", "5000"],
+            ["sec", "20", "current_ratio", "1.5000000000"],
+            ["sec", "20", "equity_ratio", "0.7500000000"],
+        ]
+        ans_oc = _v2_answer(
+            "q-p3", "two_step", "sec", "current_ratio",
+            value="1.5000000000", company_ids=["10", "20"],
+        )
+        assert (
+            _score_v2_one(
+                tmp_path / "p3", ans_oc, _resp("answered", value="0.75"),
+                facts=facts_oc, first_metric="total_assets",
+            )["detail"]
+            == "other_company"
+        )
+
+        # 4. Correct company's own metric in facts.csv must NOT trigger other_company
+        facts_self = [
+            ["sec", "10", "total_assets", "1000"],
+            ["sec", "10", "current_ratio", "9.0000000000"],
+            ["sec", "20", "total_assets", "5000"],
+            ["sec", "20", "current_ratio", "1.5005000000"],
+        ]
+        ans_self = _v2_answer(
+            "q-p4", "two_step", "sec", "current_ratio",
+            value="1.5000000000", company_ids=["10", "20"],
+        )
+        assert (
+            _score_v2_one(
+                tmp_path / "p4", ans_self, _resp("answered", value="1.5005"),
+                facts=facts_self, first_metric="total_assets",
+            )["detail"]
+            == "other"
+        )
+
+
+class TestV2Evidence:
+    def _assert_all_and_minus_one(
+        self,
+        tmp_path: Path,
+        ans: dict[str, Any],
+        resp_kwargs: dict[str, Any],
+        required: list[dict[str, str]],
+        *,
+        first_metric: str | None = None,
+    ) -> None:
+        # Full required evidence -> True
+        r_ok = _score_v2_one(
+            tmp_path / "all",
+            ans,
+            _resp("answered", evidence=required, **resp_kwargs),
+            first_metric=first_metric,
+        )
+        assert r_ok["evidence_ok"] is True
+
+        # Missing each single citation -> False
+        for idx in range(len(required)):
+            subset = [item for j, item in enumerate(required) if j != idx]
+            r_sub = _score_v2_one(
+                tmp_path / f"drop_{idx}",
+                ans,
+                _resp("answered", evidence=subset, **resp_kwargs),
+                first_metric=first_metric,
+            )
+            assert r_sub["evidence_ok"] is False
+
+    def test_two_step_evidence_amount_and_ratio(self, tmp_path: Path) -> None:
+        # first_metric=total_assets, metric=current_ratio (CVM) -> 3 citations
+        ans = _v2_answer(
+            "q-ev-2s", "two_step", "cvm", "current_ratio",
+            value="1.5", company_ids=["1", "2"],
+        )
+        required = [
+            {"source": "cvm-dfp-2025", "account": "1", "period": "2025-12-31"},
+            {"source": "cvm-dfp-2025", "account": "1.01", "period": "2025-12-31"},
+            {"source": "cvm-dfp-2025", "account": "2.01", "period": "2025-12-31"},
+        ]
+        self._assert_all_and_minus_one(
+            tmp_path / "basic", ans, {"value": "1.5"}, required, first_metric="total_assets"
+        )
+
+        # first_metric=asset_growth, metric=current_ratio (SEC) -> 4 citations (includes prev year)
+        ans_ag = _v2_answer(
+            "q-ev-2s-ag", "two_step", "sec", "current_ratio",
+            value="1.5", company_ids=["1", "2"],
+        )
+        required_ag = [
+            {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-12-31"},
+            {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2024-12-31"},
+            {"source": "sec-fsds-2026q1", "account": "AssetsCurrent", "period": "2025-12-31"},
+            {"source": "sec-fsds-2026q1", "account": "LiabilitiesCurrent", "period": "2025-12-31"},
+        ]
+        self._assert_all_and_minus_one(
+            tmp_path / "ag", ans_ag, {"value": "1.5"}, required_ag, first_metric="asset_growth"
+        )
+
+    def test_count_evidence_direct_and_asset_growth(self, tmp_path: Path) -> None:
+        ans_ni = _v2_answer(
+            "q-ev-cnt1", "count", "sec", "net_income",
+            value="2", company_ids=["1", "2"],
+        )
+        self._assert_all_and_minus_one(
+            tmp_path / "ni",
+            ans_ni,
+            {"value": "2"},
+            [{"source": "sec-fsds-2026q1", "account": "NetIncomeLoss", "period": "2025-12-31"}],
+        )
+
+        ans_ag = _v2_answer(
+            "q-ev-cnt2", "count", "cvm", "asset_growth",
+            value="2", company_ids=["1", "2"],
+        )
+        self._assert_all_and_minus_one(
+            tmp_path / "ag",
+            ans_ag,
+            {"value": "2"},
+            [
+                {"source": "cvm-dfp-2025", "account": "1", "period": "2025-12-31"},
+                {"source": "cvm-dfp-2025", "account": "1", "period": "2024-12-31"},
+            ],
+        )
+
+    def test_cross_evidence_both_sources(self, tmp_path: Path) -> None:
+        ans_cr = _v2_answer(
+            "q-ev-cr", "cross", "both", "current_ratio",
+            company="100", company_ids=["100", "200", "11", "22"],
+        )
+        required_cr = [
+            {"source": "sec-fsds-2026q1", "account": "AssetsCurrent", "period": "2025-12-31"},
+            {"source": "sec-fsds-2026q1", "account": "LiabilitiesCurrent", "period": "2025-12-31"},
+            {"source": "cvm-dfp-2025", "account": "1.01", "period": "2025-12-31"},
+            {"source": "cvm-dfp-2025", "account": "2.01", "period": "2025-12-31"},
+        ]
+        self._assert_all_and_minus_one(
+            tmp_path / "cr", ans_cr, {"company": "100"}, required_cr
+        )
+
+        ans_ag = _v2_answer(
+            "q-ev-ag", "cross", "both", "asset_growth",
+            company="100", company_ids=["100", "200", "11", "22"],
+        )
+        required_ag = [
+            {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2025-12-31"},
+            {"source": "sec-fsds-2026q1", "account": "Assets", "period": "2024-12-31"},
+            {"source": "cvm-dfp-2025", "account": "1", "period": "2025-12-31"},
+            {"source": "cvm-dfp-2025", "account": "1", "period": "2024-12-31"},
+        ]
+        self._assert_all_and_minus_one(
+            tmp_path / "ag", ans_ag, {"company": "100"}, required_ag
+        )
+
+    def test_restated_evidence_2024_and_2025_filings(self, tmp_path: Path) -> None:
+        ans = _v2_answer(
+            "q-ev-rest", "restated", "cvm", "current_liabilities",
+            value="1000", date="2024-12-31", company_ids=["11"],
+        )
+        required = [
+            {"source": "cvm-dfp-2024", "account": "2.01", "period": "2024-12-31"},
+            {"source": "cvm-dfp-2025", "account": "2.01", "period": "2024-12-31"},
+        ]
+        self._assert_all_and_minus_one(
+            tmp_path / "rest", ans, {"value": "1000"}, required
+        )
+
+        # Wrong date -> False
+        r_bad_date = _score_v2_one(
+            tmp_path / "bad_date",
+            ans,
+            _resp(
+                "answered",
+                value="1000",
+                evidence=[
+                    {"source": "cvm-dfp-2024", "account": "2.01", "period": "2025-12-31"},
+                    {"source": "cvm-dfp-2025", "account": "2.01", "period": "2025-12-31"},
+                ],
+            ),
+        )
+        assert r_bad_date["evidence_ok"] is False
+
+    def test_required_evidence_rejects_invalid_v2_records(self) -> None:
+        bad_restated_src = grade.AnswerRecord(
+            qid="q1", status="answered", value=Decimal("1"), company=None,
+            source="sec", qtype="restated", metric="total_assets",
+            date="2024-12-31", company_ids=("1",), block="D",
+        )
+        with pytest.raises(grade.GradeError):
+            grade.required_evidence(bad_restated_src)
+
+        bad_restated_metric = grade.AnswerRecord(
+            qid="q2", status="answered", value=Decimal("1"), company=None,
+            source="cvm", qtype="restated", metric="current_ratio",
+            date="2024-12-31", company_ids=("1",), block="D",
+        )
+        with pytest.raises(grade.GradeError):
+            grade.required_evidence(bad_restated_metric)
+
+        bad_two_step = grade.AnswerRecord(
+            qid="q3", status="answered", value=Decimal("1"), company=None,
+            source="sec", qtype="two_step", metric="current_ratio",
+            date="2025-12-31", company_ids=("1",), block="D", first_metric=None,
+        )
+        with pytest.raises(grade.GradeError):
+            grade.required_evidence(bad_two_step)
+
+
+class TestV2ValidationAndCrossFileChecks:
+    def _run_v2(self, root: Path, tmp_path: Path, tag: str) -> tuple[int, str]:
+        resp = tmp_path / f"resp_{tag}.jsonl"
+        _write_jsonl(resp, [])
+        out = tmp_path / f"out_{tag}"
+        try:
+            grade.score_run(root, "dev", resp, out, "chk", False, benchmark="v2")
+            return 0, ""
+        except grade.GradeError as exc:
+            assert not out.exists()
+            return 1, str(exc)
+
+    def test_meta_version_mismatch_fails_for_v1_and_v2(self, tmp_path: Path) -> None:
+        # v1 meta.json claiming version v2 -> error
+        r1 = _make_bench(tmp_path / "v1_wrong_ver", _sample_answers(), _sample_facts())
+        m1 = r1 / "benchmark" / "v1" / "meta.json"
+        obj1 = json.loads(m1.read_text(encoding="utf-8"))
+        obj1["version"] = "v2"
+        m1.write_text(json.dumps(obj1) + "\n", encoding="utf-8", newline="\n")
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [])
+        with pytest.raises(grade.GradeError):
+            grade.score_run(r1, "dev", resp, tmp_path / "o1", "n", False, benchmark="v1")
+
+        # v2 meta.json claiming version v1 -> error
+        ans = [_v2_answer("q1", "direct", "sec", "total_assets", value="100", block="R")]
+        r2 = _make_bench_v2(tmp_path / "v2_wrong_ver", ans, [])
+        m2 = r2 / "benchmark" / "v2" / "meta.json"
+        obj2 = json.loads(m2.read_text(encoding="utf-8"))
+        obj2["version"] = "v1"
+        m2.write_text(json.dumps(obj2) + "\n", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError):
+            grade.score_run(r2, "dev", resp, tmp_path / "o2", "n", False, benchmark="v2")
+
+        # invalid benchmark name directly to score_run (even when benchmark/v3 exists) -> error
+        v3_dir = r2 / "benchmark" / "v3"
+        v3_ans = v3_dir / "dev" / "answers.jsonl"
+        v3_facts = v3_dir / "inputs" / "facts.csv"
+        _write_jsonl(v3_ans, _sample_answers())
+        _write_facts(v3_facts, _sample_facts())
+        (v3_dir / "meta.json").write_text(
+            json.dumps(
+                {
+                    "version": "v3",
+                    "inputs": {"facts.csv": _sha256_file(v3_facts)},
+                    "files": {"dev/answers.jsonl": _sha256_file(v3_ans)},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        with pytest.raises(grade.GradeError):
+            grade.score_run(r2, "dev", resp, tmp_path / "o3", "n", False, benchmark="v3")
+
+    @pytest.mark.parametrize(
+        "rel_path",
+        ["dev/answers.jsonl", "dev/specs.jsonl", "dev/briefs.jsonl", "inputs/facts.csv"],
+    )
+    def test_missing_v2_file_or_sha_mismatch_fails(
+        self, tmp_path: Path, rel_path: str
+    ) -> None:
+        ans = [_v2_answer("q1", "direct", "sec", "total_assets", value="100", block="R")]
+        # Missing file
+        r_miss = _make_bench_v2(tmp_path / "miss", ans, [["sec", "100", "total_assets", "100"]])
+        (r_miss / "benchmark" / "v2" / rel_path).unlink()
+        code_m, _ = self._run_v2(r_miss, tmp_path, "miss")
+        assert code_m == 1
+
+        # SHA-256 mismatch (keeping valid JSONL/CSV and cross-file agreement!)
+        r_sha = _make_bench_v2(tmp_path / "sha", ans, [["sec", "100", "total_assets", "100"]])
+        target = r_sha / "benchmark" / "v2" / rel_path
+        text = target.read_text(encoding="utf-8")
+        if rel_path == "dev/answers.jsonl":
+            tampered = text.replace('"100"', '"101"', 1)
+        elif rel_path == "dev/specs.jsonl":
+            tampered = text.replace('"Company 100"', '"Company 100 Tampered"', 1)
+        elif rel_path == "dev/briefs.jsonl":
+            tampered = text.replace('"order"', '"chat"', 1)
+        else:
+            tampered = text.replace(",100\n", ",101\n", 1)
+        assert tampered != text
+        target.write_text(tampered, encoding="utf-8", newline="\n")
+        code_s, _ = self._run_v2(r_sha, tmp_path, "sha")
+        assert code_s == 1
+
+    @pytest.mark.parametrize("missing_key", ["specs", "briefs", "facts_missing", "inputs_missing"])
+    def test_v2_meta_missing_required_hash_entries_fails(
+        self, tmp_path: Path, missing_key: str
+    ) -> None:
+        ans = [_v2_answer("q1", "direct", "sec", "total_assets", value="100", block="R")]
+        root = _make_bench_v2(tmp_path / missing_key, ans, [])
+        meta_path = root / "benchmark" / "v2" / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if missing_key == "specs":
+            del meta["files"]["dev/specs.jsonl"]
+        elif missing_key == "briefs":
+            del meta["files"]["dev/briefs.jsonl"]
+        elif missing_key == "facts_missing":
+            del meta["inputs"]["facts.csv"]
+        else:
+            del meta["inputs"]
+        meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8", newline="\n")
+        code, _ = self._run_v2(root, tmp_path, missing_key)
+        assert code == 1
+
+    def test_specs_and_briefs_id_and_field_mismatches_fail_without_leaking_text(
+        self, tmp_path: Path
+    ) -> None:
+        base_ans = [
+            _v2_answer(
+                "q1", "comparison", "sec", "total_assets",
+                company="10", block="R", company_ids=["10", "20"],
+            )
+        ]
+
+        # 1. Specs missing/extra ID
+        bad_specs_id = [_default_spec_for_answer(base_ans[0])]
+        bad_specs_id[0]["id"] = "q999"
+        r1 = _make_bench_v2(tmp_path / "sid", base_ans, [], dev_specs=bad_specs_id)
+        code1, msg1 = self._run_v2(r1, tmp_path, "sid")
+        assert code1 == 1
+        assert "SECRET_BRIEF_TEXT" not in msg1
+
+        # 2. Briefs missing/extra ID
+        bad_briefs_id = [_default_brief_for_answer(base_ans[0])]
+        bad_briefs_id[0]["id"] = "q999"
+        r2 = _make_bench_v2(tmp_path / "bid", base_ans, [], dev_briefs=bad_briefs_id)
+        code2, msg2 = self._run_v2(r2, tmp_path, "bid")
+        assert code2 == 1
+        assert "SECRET_BRIEF_TEXT" not in msg2
+
+        # 3. Duplicate ID in specs / briefs
+        dup_specs = [_default_spec_for_answer(base_ans[0]), _default_spec_for_answer(base_ans[0])]
+        r3 = _make_bench_v2(tmp_path / "sdup", base_ans, [], dev_specs=dup_specs)
+        assert self._run_v2(r3, tmp_path, "sdup")[0] == 1
+
+        dup_briefs = [_default_brief_for_answer(base_ans[0]), _default_brief_for_answer(base_ans[0])]
+        r4 = _make_bench_v2(tmp_path / "bdup", base_ans, [], dev_briefs=dup_briefs)
+        assert self._run_v2(r4, tmp_path, "bdup")[0] == 1
+
+        # 4. Specs field mismatches: type, source, metric, date, company_ids order, company_ids value, malformed company
+        for label, mut in (
+            ("type", lambda s: s.update(type="direct")),
+            ("source", lambda s: s.update(source="cvm")),
+            ("metric", lambda s: s.update(metric="equity")),
+            ("date", lambda s: s.update(date="2024-12-31")),
+            ("order", lambda s: s.update(companies=list(reversed(s["companies"])))),
+            ("cid", lambda s: s["companies"][0].update(company_id="999")),
+            ("bad_comp", lambda s: s.update(companies=["10", "20"])),
+            ("empty_cid", lambda s: s["companies"][0].update(company_id="")),
+            ("no_comps", lambda s: s.update(companies="not-a-list")),
+            ("int_comps", lambda s: s.update(companies=123)),
+        ):
+            sp = [_default_spec_for_answer(base_ans[0])]
+            mut(sp[0])
+            rx = _make_bench_v2(tmp_path / f"sp_{label}", base_ans, [], dev_specs=sp)
+            code_x, msg_x = self._run_v2(rx, tmp_path, f"sp_{label}")
+            assert code_x == 1
+            assert "SECRET_BRIEF_TEXT" not in msg_x
+
+        # Direct helper checks for _extract_spec_company_ids, _load_specs, _load_briefs, _two_step_correct_company
+        with pytest.raises(grade.GradeError):
+            grade._extract_spec_company_ids({"companies": [{"company_id": ""}]}, "ctx")
+        with pytest.raises(grade.GradeError):
+            grade._extract_spec_company_ids({"companies": [{"company_id": 123}]}, "ctx")
+
+        unhash_sp = tmp_path / "unhash_specs.jsonl"
+        _write_jsonl(unhash_sp, [{"id": ["q1"], "type": "direct"}])
+        with pytest.raises(grade.GradeError):
+            grade._load_specs(unhash_sp, [])
+
+        unhash_br = tmp_path / "unhash_briefs.jsonl"
+        _write_jsonl(unhash_br, [{"id": ["q1"], "words": "usual"}])
+        with pytest.raises(grade.GradeError):
+            grade._load_briefs(unhash_br, frozenset({"q1"}))
+
+        empty_cids_ans = grade.AnswerRecord(
+            qid="q-empty", status="answered", value=Decimal("1"), company=None,
+            source="sec", qtype="two_step", metric="current_ratio",
+            date="2025-12-31", company_ids=(), block="D", first_metric="total_assets",
+        )
+        with pytest.raises(grade.GradeError):
+            grade._two_step_correct_company(empty_cids_ans, {})
+
+        # 5. Invalid/missing words in briefs (must not leak brief ask text)
+        for bad_words in ("unknown", "", None, 123):
+            br = [_default_brief_for_answer(base_ans[0])]
+            br[0]["words"] = bad_words
+            rx = _make_bench_v2(tmp_path / f"bw_{bad_words}", base_ans, [], dev_briefs=br)
+            code_w, msg_w = self._run_v2(rx, tmp_path, f"bw_{bad_words}")
+            assert code_w == 1
+            assert "SECRET_BRIEF_TEXT" not in msg_w
+
+        # 6. Invalid/missing block in v2 answers
+        for bad_block in ("X", "", None, 1):
+            ba = [dict(base_ans[0], block=bad_block)]
+            rx = _make_bench_v2(tmp_path / f"blk_{bad_block}", ba, [])
+            assert self._run_v2(rx, tmp_path, f"blk_{bad_block}")[0] == 1
+
+    def test_first_metric_extra_and_missing_rules(self, tmp_path: Path) -> None:
+        # Extra first_metric on non-two_step/non-trap -> error
+        for qtype, extra in (
+            ("direct", {"value": "100"}),
+            ("calculation", {"metric": "current_ratio", "value": "1.5"}),
+            ("comparison", {"company": "10", "company_ids": ["10", "20"]}),
+            ("no_answer", {"status": "no_answer"}),
+            ("count", {"value": "2", "company_ids": ["10", "20"]}),
+            ("cross", {"source": "both", "metric": "current_ratio", "company": "10", "company_ids": ["10", "20"]}),
+            ("restated", {"source": "cvm", "value": "50", "date": "2024-12-31"}),
+        ):
+            kw: dict[str, Any] = {"source": "sec", "metric": "total_assets", **extra}
+            ans = [_v2_answer("q1", qtype, **kw)]
+            sp = [_default_spec_for_answer(ans[0], first_metric="total_assets")]
+            root = _make_bench_v2(tmp_path / f"extra_{qtype}", ans, [], dev_specs=sp)
+            assert self._run_v2(root, tmp_path, f"extra_{qtype}")[0] == 1
+
+        # Missing / null / unknown first_metric on two_step and trap -> error
+        for qtype, status, value in (
+            ("two_step", "answered", "1.5"),
+            ("trap", "no_answer", None),
+        ):
+            ans = [
+                _v2_answer(
+                    "q1", qtype, "sec", "current_ratio",
+                    status=status, value=value, company_ids=["10", "20"],
+                )
+            ]
+            for label, fm_mode in (("null", None), ("unknown", "bogus_metric"), ("omitted", "OMIT")):
+                sp = [_default_spec_for_answer(ans[0], first_metric=None)]
+                if fm_mode == "OMIT":
+                    del sp[0]["first_metric"]
+                else:
+                    sp[0]["first_metric"] = fm_mode
+                root = _make_bench_v2(tmp_path / f"miss_{qtype}_{label}", ans, [], dev_specs=sp)
+                assert self._run_v2(root, tmp_path, f"miss_{qtype}_{label}")[0] == 1
+
+    def test_both_source_restrictions_and_v2_types_rejected_in_v1(self, tmp_path: Path) -> None:
+        # source="both" on non-cross in v2 -> error
+        for qtype, extra in (
+            ("direct", {"value": "100"}),
+            ("comparison", {"company": "10", "company_ids": ["10", "20"]}),
+            ("count", {"value": "1", "company_ids": ["10", "20"]}),
+            ("two_step", {"metric": "current_ratio", "value": "1.5", "company_ids": ["10", "20"]}),
+        ):
+            kw: dict[str, Any] = {"metric": "total_assets", **extra}
+            ans = [_v2_answer("q1", qtype, "both", **kw)]
+            root = _make_bench_v2(tmp_path / f"both_{qtype}", ans, [])
+            assert self._run_v2(root, tmp_path, f"both_{qtype}")[0] == 1
+
+        # cross with source != "both" -> error
+        ans_cross_sec = [_v2_answer("q1", "cross", "sec", "current_ratio", company="10", company_ids=["10", "20"])]
+        r_cs = _make_bench_v2(tmp_path / "cross_sec", ans_cross_sec, [])
+        assert self._run_v2(r_cs, tmp_path, "cross_sec")[0] == 1
+
+        # restated with source != "cvm" -> error
+        ans_rest_sec = [_v2_answer("q1", "restated", "sec", "total_assets", value="100", date="2024-12-31")]
+        r_rs = _make_bench_v2(tmp_path / "rest_sec", ans_rest_sec, [])
+        assert self._run_v2(r_rs, tmp_path, "rest_sec")[0] == 1
+
+        # trap with status == "answered" -> error
+        ans_trap_ans = [_v2_answer("q1", "trap", "sec", "current_ratio", status="answered", value="1.0", company_ids=["10", "20"])]
+        r_ta = _make_bench_v2(tmp_path / "trap_ans", ans_trap_ans, [])
+        assert self._run_v2(r_ta, tmp_path, "trap_ans")[0] == 1
+
+        # Every v2 type or source="both" inside v1 -> error
+        resp = tmp_path / "empty.jsonl"
+        _write_jsonl(resp, [])
+        for label, row in (
+            ("two_step", _v2_answer("q1", "two_step", "sec", "current_ratio", value="1.5")),
+            ("count", _v2_answer("q1", "count", "sec", "net_income", value="1")),
+            ("cross", _v2_answer("q1", "cross", "both", "current_ratio", company="10")),
+            ("restated", _v2_answer("q1", "restated", "cvm", "total_assets", value="100", date="2024-12-31")),
+            ("trap", _v2_answer("q1", "trap", "sec", "current_ratio", status="no_answer")),
+            ("both_source", _v2_answer("q1", "comparison", "both", "total_assets", company="10")),
+        ):
+            r_v1 = _make_bench(tmp_path / f"v1_{label}", [row], [])
+            with pytest.raises(grade.GradeError):
+                grade.score_run(r_v1, "dev", resp, tmp_path / f"o_v1_{label}", "n", False, benchmark="v1")
+
+
+class TestV2ReportExamLogAndCompare:
+    def test_v2_summary_key_order_by_block_by_words_and_stdout(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Include all 9 types, all 3 sources, both blocks (R, D), and all 3 words groups
+        answers = [
+            _v2_answer("q1", "direct", "sec", "total_assets", value="100", block="R"),
+            _v2_answer("q2", "calculation", "cvm", "current_ratio", value="1.5", block="R"),
+            _v2_answer("q3", "comparison", "sec", "total_assets", company="1", block="R", company_ids=["1", "2"]),
+            _v2_answer("q4", "no_answer", "cvm", "total_assets", status="no_answer", block="R", date="2022-12-31"),
+            _v2_answer("q5", "two_step", "sec", "current_ratio", value="2.0", block="D", company_ids=["10", "20"]),
+            _v2_answer("q6", "count", "cvm", "net_income", value="2", block="D", company_ids=["1", "2"]),
+            _v2_answer("q7", "cross", "both", "current_ratio", company="10", block="D", company_ids=["10", "20", "11", "22"]),
+            _v2_answer("q8", "restated", "cvm", "equity", value="50", block="D", date="2024-12-31"),
+            _v2_answer("q9", "trap", "sec", "current_ratio", status="no_answer", block="D", company_ids=["1", "2"]),
+        ]
+        words_seq = ["described", "usual", "other_name", "usual", "other_name", "described", "usual", "other_name", "described"]
+        briefs = [_default_brief_for_answer(a, words=w) for a, w in zip(answers, words_seq)]
+        root = _make_bench_v2(tmp_path / "repo", answers, [], dev_briefs=briefs)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp,
+            [
+                {"id": "q1", "response": _resp("answered", value="100")},
+                {"id": "q2", "response": _resp("answered", value="1.5")},
+                {"id": "q3", "response": _resp("answered", company="1")},
+                {"id": "q4", "response": _resp("no_answer")},
+                {"id": "q5", "response": _resp("answered", value="2.0")},
+                {"id": "q6", "response": _resp("answered", value="2.0")},
+                {"id": "q7", "response": _resp("answered", company="10")},
+                {"id": "q8", "response": _resp("answered", value="50")},
+                {"id": "q9", "response": _resp("answered", value="1.0")},  # invented on trap
+            ],
+        )
+        out = tmp_path / "out"
+        code = grade.main(
+            [
+                "score",
+                "--benchmark",
+                "v2",
+                "--split",
+                "dev",
+                "--responses",
+                str(resp),
+                "--out",
+                str(out),
+                "--name",
+                "v2-sys",
+            ],
+            root=root,
+        )
+        stdout = capsys.readouterr().out
+        assert code == 0
+
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        keys = list(summary.keys())
+        assert keys == [
+            "name",
+            "split",
+            "benchmark",
+            "hits",
+            "total",
+            "accuracy",
+            "ci95",
+            "outcomes",
+            "details",
+            "by_type",
+            "by_source",
+            "by_type_and_source",
+            "by_block",
+            "by_words",
+            "invented_rate",
+            "gave_up_rate",
+            "evidence",
+            "responses_sha256",
+            "answers_sha256",
+            "grader_sha256",
+        ]
+        assert summary["benchmark"] == "v2"
+        assert summary["hits"] == 8
+        assert summary["total"] == 9
+        assert summary["invented_rate"] == pytest.approx(1 / 2)  # q4 correct, q9 trap invented
+
+        assert list(summary["by_type"].keys()) == [
+            "direct",
+            "calculation",
+            "comparison",
+            "no_answer",
+            "two_step",
+            "count",
+            "cross",
+            "restated",
+            "trap",
+        ]
+        assert list(summary["by_source"].keys()) == ["sec", "cvm", "both"]
+        assert list(summary["by_type_and_source"].keys()) == [
+            "direct/sec",
+            "calculation/cvm",
+            "comparison/sec",
+            "no_answer/cvm",
+            "two_step/sec",
+            "count/cvm",
+            "cross/both",
+            "restated/cvm",
+            "trap/sec",
+        ]
+        assert list(summary["by_block"].keys()) == ["R", "D"]
+        assert summary["by_block"]["R"]["hits"] == 4
+        assert summary["by_block"]["R"]["total"] == 4
+        assert summary["by_block"]["D"]["hits"] == 4
+        assert summary["by_block"]["D"]["total"] == 5
+
+        assert list(summary["by_words"].keys()) == ["usual", "other_name", "described"]
+        assert summary["by_words"]["usual"]["hits"] == 3
+        assert summary["by_words"]["usual"]["total"] == 3
+        assert summary["by_words"]["other_name"]["hits"] == 3
+        assert summary["by_words"]["other_name"]["total"] == 3
+        assert summary["by_words"]["described"]["hits"] == 2
+        assert summary["by_words"]["described"]["total"] == 3
+
+        assert "  By type:\n" in stdout
+        assert "  By source:\n" in stdout
+        assert "  By block:\n" in stdout
+        assert "  By words:\n" in stdout
+        assert stdout.index("By type:") < stdout.index("By source:") < stdout.index("By block:") < stdout.index("By words:")
+
+    def test_v1_summary_keeps_v1_keys_and_no_block_or_words_in_stdout(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = _make_bench(tmp_path / "repo", _sample_answers(), _sample_facts())
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--benchmark",
+                    "v1",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "v1-chk",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            grade.main(
+                [
+                    "score",
+                    "--benchmark",
+                    "v3",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(tmp_path / "out_v3"),
+                    "--name",
+                    "v3-chk",
+                ],
+                root=root,
+            )
+        assert exc_info.value.code != 0
+        stdout = capsys.readouterr().out
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        assert list(summary.keys()) == [
+            "name",
+            "split",
+            "benchmark",
+            "hits",
+            "total",
+            "accuracy",
+            "ci95",
+            "outcomes",
+            "details",
+            "by_type",
+            "by_source",
+            "by_type_and_source",
+            "invented_rate",
+            "gave_up_rate",
+            "evidence",
+            "responses_sha256",
+            "answers_sha256",
+            "grader_sha256",
+        ]
+        assert summary["benchmark"] == "v1"
+        assert list(summary["by_type"].keys()) == ["direct", "calculation", "comparison", "no_answer"]
+        assert list(summary["by_source"].keys()) == ["sec", "cvm"]
+        assert "By block:" not in stdout
+        assert "By words:" not in stdout
+
+    def test_exam_runs_jsonl_records_v2_benchmark_after_name(self, tmp_path: Path) -> None:
+        exam_ans = [_v2_answer("v2-exam-001", "trap", "sec", "current_ratio", status="no_answer", company_ids=["1", "2"])]
+        dev_ans = [_v2_answer("v2-dev-001", "direct", "sec", "total_assets", value="100", block="R")]
+        root = _make_bench_v2(tmp_path / "repo", dev_ans, [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v2-exam-001", "response": _resp("no_answer")}])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--benchmark",
+                    "v2",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "agent-v2",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        entry = json.loads((root / "results" / "exam_runs.jsonl").read_text(encoding="utf-8").strip())
+        assert list(entry.keys()) == [
+            "utc",
+            "name",
+            "benchmark",
+            "responses_sha256",
+            "answers_sha256",
+            "grader_sha256",
+            "hits",
+            "total",
+        ]
+        assert entry["name"] == "agent-v2"
+        assert entry["benchmark"] == "v2"
+        assert entry["hits"] == 1
+        assert entry["total"] == 1
+
+    def test_compare_between_benchmarks_and_legacy_v1_default(self, tmp_path: Path) -> None:
+        def _mk(name: str, summary_obj: dict[str, Any]) -> Path:
+            d = tmp_path / name
+            d.mkdir()
+            _write_jsonl(d / "graded.jsonl", [{"id": "q1", "outcome": "correct", "detail": None, "evidence_ok": None}])
+            (d / "summary.json").write_text(json.dumps(summary_obj) + "\n", encoding="utf-8", newline="\n")
+            return d
+
+        d_legacy = _mk("legacy", {"name": "Legacy", "split": "dev", "hits": 1, "total": 1})
+        d_v1 = _mk("v1", {"name": "V1", "split": "dev", "benchmark": "v1", "hits": 1, "total": 1})
+        d_v2a = _mk("v2a", {"name": "V2A", "split": "dev", "benchmark": "v2", "hits": 1, "total": 1})
+        d_v2b = _mk("v2b", {"name": "V2B", "split": "dev", "benchmark": "v2", "hits": 1, "total": 1})
+        d_bad = _mk("bad", {"name": "Bad", "split": "dev", "benchmark": "v3", "hits": 1, "total": 1})
+
+        # Legacy (no benchmark key) == v1 -> OK
+        assert grade.main(["compare", str(d_legacy), str(d_v1)]) == 0
+        # v2 vs v2 -> OK
+        assert grade.main(["compare", str(d_v2a), str(d_v2b)]) == 0
+        # v1 vs v2 -> FAIL
+        assert grade.main(["compare", str(d_v1), str(d_v2a)]) == 1
+        # legacy (implicit v1) vs v2 -> FAIL
+        assert grade.main(["compare", str(d_legacy), str(d_v2a)]) == 1
+        assert grade.main(["compare", str(d_v2a), str(d_legacy)]) == 1
+        # invalid benchmark value in summary -> FAIL (even when both summaries share the same bad value)
+        d_null = _mk("null_bench", {"name": "NullB", "split": "dev", "benchmark": None, "hits": 1, "total": 1})
+        assert grade.main(["compare", str(d_bad), str(d_v1)]) == 1
+        assert grade.main(["compare", str(d_bad), str(d_bad)]) == 1
+        assert grade.main(["compare", str(d_null), str(d_null)]) == 1
+
+
+def test_score_real_v2_dev_all_60_correct(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Grade benchmark/v2/dev with all 60 exact answers and required evidence: 60/60."""
+    v2_dev = REPO / "benchmark" / "v2" / "dev"
+    answers = [
+        json.loads(line)
+        for line in (v2_dev / "answers.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    specs_by_id = {
+        obj["id"]: obj
+        for obj in (
+            json.loads(line)
+            for line in (v2_dev / "specs.jsonl").read_text(encoding="utf-8").splitlines()
+        )
+    }
+
+    responses: list[dict[str, Any]] = []
+    for ans in answers:
+        qid = ans["id"]
+        if ans["status"] == "no_answer":
+            responses.append({"id": qid, "response": _resp("no_answer")})
+            continue
+        rec = grade.AnswerRecord(
+            qid=qid,
+            status=ans["status"],
+            value=Decimal(ans["value"]) if ans["value"] is not None else None,
+            company=ans["company"],
+            source=ans["source"],
+            qtype=ans["type"],
+            metric=ans["metric"],
+            date=ans["date"],
+            company_ids=tuple(ans["company_ids"]),
+            block=ans["block"],
+            first_metric=specs_by_id[qid]["first_metric"],
+        )
+        ev = [
+            {"source": s, "account": a, "period": p}
+            for s, a, p in sorted(grade.required_evidence(rec))
+        ]
+        responses.append(
+            {
+                "id": qid,
+                "response": _resp(
+                    "answered",
+                    value=ans["value"],
+                    company=ans["company"],
+                    evidence=ev,
+                ),
+            }
+        )
+
+    resp_path = tmp_path / "perfect_v2_dev.jsonl"
+    _write_jsonl(resp_path, responses)
+    out = tmp_path / "v2_dev_out"
+
+    code = grade.main(
+        [
+            "score",
+            "--benchmark",
+            "v2",
+            "--split",
+            "dev",
+            "--responses",
+            str(resp_path),
+            "--out",
+            str(out),
+            "--name",
+            "perfect-v2",
+        ],
+        root=REPO,
+    )
+    stdout = capsys.readouterr().out
+    assert code == 0
+
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["benchmark"] == "v2"
+    assert summary["hits"] == 60
+    assert summary["total"] == 60
+    assert summary["accuracy"] == 1.0
+    assert summary["outcomes"]["correct"] == 60
+    assert summary["evidence"] == {"ok": 46, "total": 46}
+    assert summary["invented_rate"] == 0.0
+    assert summary["gave_up_rate"] == 0.0
+    assert summary["by_block"]["R"]["hits"] == 40
+    assert summary["by_block"]["R"]["total"] == 40
+    assert summary["by_block"]["D"]["hits"] == 20
+    assert summary["by_block"]["D"]["total"] == 20
+    assert summary["by_words"]["usual"]["hits"] == 20
+    assert summary["by_words"]["other_name"]["hits"] == 20
+    assert summary["by_words"]["described"]["hits"] == 20
+    assert list(summary["by_type"].keys()) == [
+        "direct",
+        "calculation",
+        "comparison",
+        "no_answer",
+        "two_step",
+        "count",
+        "cross",
+        "restated",
+        "trap",
+    ]
+    assert list(summary["by_source"].keys()) == ["sec", "cvm", "both"]
+    assert "By block:" in stdout
+    assert "By words:" in stdout

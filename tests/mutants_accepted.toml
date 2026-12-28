@@ -733,18 +733,19 @@ ids = [
   "cccd0e682a",  # grade.py module: swap order | "equity", "total_assets" -> "total_assets", "equity"
   "a06e53995b",  # grade.py module: swap order | "net_income", "revenue" -> "revenue", "net_income"
   "fe81e44683",  # grade.py parse_response: swap order | "answered", "no_answer" -> "no_answer", "answered"
-  "3b02965e1a",  # grade.py _validate_answer_obj: swap order | "answered", "no_answer" -> "no_answer", "answered"
-  "2f31907e34",  # grade.py _validate_answer_obj: swap order | "direct", "calculation" -> "calculation", "direct"
+  "f7c9807954",  # grade.py _validate_answer_type_and_source: swap order | "answered", "no_answer" -> "no_answer", "answered"
+  "b5d8a57dcc",  # grade.py _classify_wrong_detail: swap order | "direct", "restated" -> "restated", "direct"
 ]
 
 [[accepted]]
-reason = "Only changes the choice order ({dev,exam} vs {exam,dev}) in argparse usage text; validation of --split is unchanged and no rule fixes choice display order."
+reason = "Only changes the choice order in argparse usage text ({dev,exam} vs {exam,dev}, {v1,v2} vs {v2,v1}); validation of --split and --benchmark is unchanged and no rule fixes choice display order."
 ids = [
   "a7c01827de",  # grade.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
+  "c28d8d519f",  # grade.py _build_parser: swap order | "v1", "v2" -> "v2", "v1"
 ]
 
 [[accepted]]
-reason = "Order inside ALL_OUTCOMES, ALL_DETAILS, TYPE_ORDER, and SOURCE_ORDER only changes JSON dict key insertion order in summary.json and console summary order; no ADR specifies key ordering."
+reason = "Order inside ALL_OUTCOMES and ALL_DETAILS only changes JSON dict key insertion order in summary.json and console summary order; no ADR specifies key ordering for outcomes or details."
 ids = [
   "be9c4902ab",  # grade.py module: swap order | "correct", "wrong" -> "wrong", "correct"
   "f3f279d02d",  # grade.py module: swap order | "wrong", "missing" -> "missing", "wrong"
@@ -758,10 +759,6 @@ ids = [
   "676656efc6",  # grade.py module: swap order | "scale", "percent" -> "percent", "scale"
   "bf15e99281",  # grade.py module: swap order | "percent", "other_metric" -> "other_metric", "percent"
   "2711246dc1",  # grade.py module: swap order | "other_metric", "other" -> "other", "other_metric"
-  "100864dd13",  # grade.py module: swap order | "direct", "calculation" -> "calculation", "direct"
-  "4f32e30a91",  # grade.py module: swap order | "calculation", "comparison" -> "comparison", "calculation"
-  "b35e4cdbd9",  # grade.py module: swap order | "comparison", "no_answer" -> "no_answer", "comparison"
-  "4ae5a7e131",  # grade.py module: swap order | "sec", "cvm" -> "cvm", "sec"
 ]
 
 [[accepted]]
@@ -812,16 +809,27 @@ ids = [
 ]
 
 [[accepted]]
-reason = "In benchmark answers, status=='no_answer' only pairs with type=='no_answer', so dropping status=='answered' for comparison/direct/calculation never triggers on valid benchmark answers."
+reason = "In benchmark answers, status=='no_answer' only pairs with type=='no_answer' or 'trap', so dropping status=='answered' for company or value types never triggers on valid benchmark answers."
 ids = [
-  "36780a928e",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype == "comparison" and raw_company is None -> (qtype == "comparison") and (raw_company is None)
-  "6cd954e2e9",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype in ("direct", "calculation") and value_dec is None -> (qtype in ("direct", "calculation")) and (value_dec is None)
+  "41357b2314",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype in COMPANY_TYPES and raw_company is None -> (qtype in COMPANY_TYPES) and (raw_company is None)
+  "2a9ab3b0fa",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype in (EXACT_VALUE_TYPES | TOLERANCE_VALUE_TYPES) and value_dec is None -> (qtype in (EXACT_VALUE_TYPES | TOLERANCE_VALUE_TYPES)) and (value_dec is None)
 ]
 
 [[accepted]]
-reason = "Another check gives the same result: valid_ids only contains non-empty strings from _validate_answer_obj, so an empty id is still rejected with GradeError by qid not in valid_ids."
+reason = "Another check gives the same result: answers.jsonl only contains non-empty string ids, so an empty id in responses, specs, or briefs is still rejected with GradeError by the id membership/set check."
 ids = [
   "53ccce02d9",  # grade.py _load_responses: drop condition 2 | not isinstance(qid, str) or not qid -> (not isinstance(qid, str))
+  "54283edc7d",  # grade.py _load_specs: drop condition 2 | not isinstance(qid, str) or not qid -> (not isinstance(qid, str))
+  "4eac2da398",  # grade.py _load_briefs: drop condition 2 | not isinstance(qid, str) or not qid -> (not isinstance(qid, str))
+]
+
+[[accepted]]
+reason = "Another check gives the same GradeError when first_metric is None: _find_fact_value returns None for any non-string metric name and _metric_evidence rejects None as an unsupported metric."
+ids = [
+  "a4878268b1",  # grade.py _two_step_correct_company: always false | ans.first_metric is None -> False
+  "c4ead5a913",  # grade.py _two_step_correct_company: delete statement | raise GradeError(f"{ans.qid}: missing 'first_metric' for two_step") -> pass
+  "478a2a57c5",  # grade.py required_evidence: always false | ans.first_metric is None -> False
+  "d1f6c59f85",  # grade.py required_evidence: delete statement | raise GradeError(f"{ans.qid}: missing 'first_metric' for two_step") -> pass
 ]
 
 [[accepted]]
@@ -846,7 +854,7 @@ ids = [
 [[accepted]]
 reason = "Every first component (comp_a) in RATIO_COMPONENTS (current_assets, net_income, equity) exists in DIRECT_ACCOUNTS for both sec and cvm, so comp_a not in accounts is unreachable."
 ids = [
-  "2d01632f4d",  # grade.py required_evidence: drop condition 1 | comp_a not in accounts or comp_b not in accounts -> (comp_b not in accounts)
+  "f5bdcdcfa2",  # grade.py _metric_evidence: drop condition 1 | comp_a not in accounts or comp_b not in accounts -> (comp_b not in accounts)
 ]
 
 [[accepted]]
@@ -921,8 +929,8 @@ ids = [
 [[accepted]]
 reason = "Argparse CLI description and help strings in grade.py have no written rule and do not affect grading or comparison behavior."
 ids = [
-  "957c45cf55",  # grade.py _build_parser: other text | "Grade benchmark v1 responses and compare two graded runs." -> 'Grade benchmark v1 responses and compare two graded runs.~'
   "0d331500d0",  # grade.py _build_parser: other text | "Grade a JSONL file of responses." -> 'Grade a JSONL file of responses.~'
+  "45e11225b1",  # grade.py _build_parser: other text | "Benchmark version (default: v1)" -> 'Benchmark version (default: v1)~'
   "caaccd7630",  # grade.py _build_parser: other text | "Input JSONL responses file" -> 'Input JSONL responses file~'
   "d6f50601b4",  # grade.py _build_parser: other text | "Output directory (must not exist)" -> 'Output directory (must not exist)~'
   "75bb52deb0",  # grade.py _build_parser: other text | "System or run name" -> 'System or run name~'

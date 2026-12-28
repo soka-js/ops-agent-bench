@@ -1,7 +1,7 @@
-"""Grade agent responses against benchmark v1 and compare two graded runs.
+"""Grade agent responses against benchmark v1 or v2 and compare two graded runs.
 
 Usage:
-    .venv\\Scripts\\python.exe scripts/grade.py score --split dev --responses FILE --out DIR --name NAME [--confirm-exam]
+    .venv\\Scripts\\python.exe scripts/grade.py score [--benchmark v1|v2] --split dev --responses FILE --out DIR --name NAME [--confirm-exam]
     .venv\\Scripts\\python.exe scripts/grade.py compare DIR_A DIR_B
 """
 from __future__ import annotations
@@ -15,14 +15,15 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
-BENCHMARK_VERSION = "v1"
+DEFAULT_BENCHMARK = "v1"
+VALID_BENCHMARKS: frozenset[str] = frozenset({"v1", "v2"})
 WILSON_Z = 1.959963984540054
 CALC_TOLERANCE = Decimal("0.0001")
 SCALE_SHIFTS: tuple[int, ...] = (-6, -3, 3, 6)
@@ -44,9 +45,22 @@ ALL_DETAILS: tuple[str, ...] = (
     "wrong_field", "other_company", "unknown_company",
     "sign", "scale", "percent", "other_metric", "other",
 )
-TYPE_ORDER: tuple[str, ...] = ("direct", "calculation", "comparison", "no_answer")
-SOURCE_ORDER: tuple[str, ...] = ("sec", "cvm")
+V1_TYPE_ORDER: tuple[str, ...] = ("direct", "calculation", "comparison", "no_answer")
+V2_TYPE_ORDER: tuple[str, ...] = (
+    *V1_TYPE_ORDER, "two_step", "count", "cross", "restated", "trap",
+)
+V1_SOURCE_ORDER: tuple[str, ...] = ("sec", "cvm")
+V2_SOURCE_ORDER: tuple[str, ...] = (*V1_SOURCE_ORDER, "both")
+BLOCK_ORDER: tuple[str, ...] = ("R", "D")
+WORDS_ORDER: tuple[str, ...] = ("usual", "other_name", "described")
+
+EXACT_VALUE_TYPES: frozenset[str] = frozenset({"direct", "count", "restated"})
+TOLERANCE_VALUE_TYPES: frozenset[str] = frozenset({"calculation", "two_step"})
+COMPANY_TYPES: frozenset[str] = frozenset({"comparison", "cross"})
+FIRST_METRIC_TYPES: frozenset[str] = frozenset({"two_step", "trap"})
+
 SOURCE_DATASET: dict[str, str] = {"sec": "sec-fsds-2026q1", "cvm": "cvm-dfp-2025"}
+CVM_RESTATED_OLD_DATASET = "cvm-dfp-2024"
 
 AMOUNT_METRICS: frozenset[str] = frozenset({
     "total_assets", "total_assets_prev", "current_assets", "current_liabilities",
@@ -111,6 +125,26 @@ class AnswerRecord:
     metric: str
     date: str
     company_ids: tuple[str, ...]
+    block: str | None = None
+    first_metric: str | None = None
+    words: str | None = None
+
+
+@dataclass(frozen=True)
+class MetaHashes:
+    answers: str
+    facts: str | None
+    specs: str | None = None
+    briefs: str | None = None
+
+
+@dataclass(frozen=True)
+class BenchmarkFiles:
+    answers_path: Path
+    answers_sha256: str
+    facts_path: Path
+    specs_path: Path | None = None
+    briefs_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -169,9 +203,9 @@ def _parse_decimal(text: str, context: str) -> Decimal:
     try:
         val = Decimal(text)
     except InvalidOperation as exc:
-        raise GradeError(f"invalid decimal {text!r} in {context}") from exc
+        raise GradeError(f"invalid decimal in {context}") from exc
     if not val.is_finite():
-        raise GradeError(f"non-finite decimal {text!r} in {context}")
+        raise GradeError(f"non-finite decimal in {context}")
     return val
 
 
@@ -235,7 +269,16 @@ def parse_response(text: str) -> ParsedResponse | None:
 # ------------------------------------------------------------------ data loaders
 
 
-def _load_and_verify_meta(bench_dir: Path, split: str) -> tuple[str, str | None]:
+def _require_meta_hash(mapping: dict[str, Any], key: str, meta_path: Path) -> str:
+    val = mapping.get(key)
+    if not isinstance(val, str) or not val:
+        raise GradeError(f"{meta_path}: missing or invalid SHA-256 for {key!r}")
+    return val
+
+
+def _load_and_verify_meta(
+    bench_dir: Path, split: str, benchmark: str = DEFAULT_BENCHMARK
+) -> MetaHashes:
     meta_path = bench_dir / "meta.json"
     if not meta_path.is_file():
         raise GradeError(f"missing meta.json: {meta_path}")
@@ -245,57 +288,97 @@ def _load_and_verify_meta(bench_dir: Path, split: str) -> tuple[str, str | None]
         raise GradeError(f"invalid meta.json: {exc}") from exc
     if not isinstance(meta, dict) or not isinstance(meta.get("files"), dict):
         raise GradeError(f"malformed meta.json: {meta_path}")
+    if meta.get("version") != benchmark:
+        raise GradeError(f"{meta_path}: 'version' must be {benchmark!r}")
 
-    ans_rel = f"{split}/answers.jsonl"
-    expected_ans_sha = meta["files"].get(ans_rel)
-    if not isinstance(expected_ans_sha, str) or not expected_ans_sha:
-        raise GradeError(f"meta.json missing SHA-256 for {ans_rel}")
+    files_meta = meta["files"]
+    expected_ans_sha = _require_meta_hash(files_meta, f"{split}/answers.jsonl", meta_path)
 
     expected_facts_sha: str | None = None
     inputs_meta = meta.get("inputs")
+    if benchmark == "v2":
+        if not isinstance(inputs_meta, dict):
+            raise GradeError(f"{meta_path}: missing 'inputs'")
+        expected_facts_sha = _require_meta_hash(inputs_meta, "facts.csv", meta_path)
+        expected_specs_sha = _require_meta_hash(files_meta, f"{split}/specs.jsonl", meta_path)
+        expected_briefs_sha = _require_meta_hash(files_meta, f"{split}/briefs.jsonl", meta_path)
+        return MetaHashes(
+            answers=expected_ans_sha,
+            facts=expected_facts_sha,
+            specs=expected_specs_sha,
+            briefs=expected_briefs_sha,
+        )
+
     if isinstance(inputs_meta, dict) and "facts.csv" in inputs_meta:
-        val = inputs_meta["facts.csv"]
-        if not isinstance(val, str) or not val:
-            raise GradeError("meta.json has invalid inputs['facts.csv']")
-        expected_facts_sha = val
-    return expected_ans_sha, expected_facts_sha
+        expected_facts_sha = _require_meta_hash(inputs_meta, "facts.csv", meta_path)
+    return MetaHashes(answers=expected_ans_sha, facts=expected_facts_sha)
 
 
-def _validate_answer_obj(obj: dict[str, Any], ctx: str) -> AnswerRecord:
+def _validate_answer_type_and_source(
+    qid: str, status: Any, source: Any, qtype: Any, metric: Any, ctx: str, benchmark: str
+) -> None:
+    valid_types = V1_TYPE_ORDER if benchmark == "v1" else V2_TYPE_ORDER
+    if status not in ("answered", "no_answer") or source not in V2_SOURCE_ORDER:
+        raise GradeError(f"{ctx} ({qid}): invalid 'status' or 'source'")
+    if qtype not in valid_types or metric not in (AMOUNT_METRICS | RATIO_METRICS):
+        raise GradeError(f"{ctx} ({qid}): unknown 'type' or 'metric'")
+    if source == "both" and qtype != "cross":
+        raise GradeError(f"{ctx} ({qid}): 'source' 'both' is only allowed for 'cross'")
+    if qtype == "cross" and source != "both":
+        raise GradeError(f"{ctx} ({qid}): 'cross' requires 'source' 'both'")
+    if qtype == "restated" and source != "cvm":
+        raise GradeError(f"{ctx} ({qid}): 'restated' requires 'source' 'cvm'")
+    if qtype == "trap" and status != "no_answer":
+        raise GradeError(f"{ctx} ({qid}): 'trap' requires 'status' 'no_answer'")
+
+
+def _validate_answer_obj(
+    obj: dict[str, Any], ctx: str, benchmark: str = DEFAULT_BENCHMARK
+) -> AnswerRecord:
     qid, status, source = obj.get("id"), obj.get("status"), obj.get("source")
     qtype, metric, date_str = obj.get("type"), obj.get("metric"), obj.get("date")
     cids, raw_val, raw_company = obj.get("company_ids"), obj.get("value"), obj.get("company")
 
     if not isinstance(qid, str) or not qid:
-        raise GradeError(f"{ctx}: invalid id")
-    if status not in ("answered", "no_answer") or source not in SOURCE_DATASET:
-        raise GradeError(f"{ctx}: invalid status or source")
-    if qtype not in TYPE_ORDER or metric not in (AMOUNT_METRICS | RATIO_METRICS):
-        raise GradeError(f"{ctx}: unknown type or metric")
+        raise GradeError(f"{ctx}: invalid 'id'")
+    _validate_answer_type_and_source(qid, status, source, qtype, metric, ctx, benchmark)
+
+    block: str | None = None
+    if benchmark == "v2":
+        raw_block = obj.get("block")
+        if raw_block not in BLOCK_ORDER:
+            raise GradeError(f"{ctx} ({qid}): invalid 'block'")
+        block = raw_block
+
     if not isinstance(date_str, str):
-        raise GradeError(f"{ctx}: invalid date {date_str!r}")
+        raise GradeError(f"{ctx} ({qid}): invalid 'date'")
     try:
         dt.date.fromisoformat(date_str)
     except ValueError as exc:
-        raise GradeError(f"{ctx}: malformed ISO date {date_str!r}") from exc
+        raise GradeError(f"{ctx} ({qid}): malformed ISO 'date'") from exc
     if not isinstance(cids, list) or not all(isinstance(c, str) and c for c in cids):
-        raise GradeError(f"{ctx}: invalid company_ids")
+        raise GradeError(f"{ctx} ({qid}): invalid 'company_ids'")
 
     value_dec: Decimal | None = None
     if raw_val is not None:
         if not isinstance(raw_val, str):
-            raise GradeError(f"{ctx}: expected string value")
-        value_dec = _parse_decimal(raw_val, ctx)
+            raise GradeError(f"{ctx} ({qid}): expected string 'value'")
+        value_dec = _parse_decimal(raw_val, f"{ctx} ({qid})")
     if raw_company is not None and not isinstance(raw_company, str):
-        raise GradeError(f"{ctx}: expected string company")
-    if status == "answered" and qtype == "comparison" and raw_company is None:
-        raise GradeError(f"{ctx}: comparison answer missing company")
-    if status == "answered" and qtype in ("direct", "calculation") and value_dec is None:
-        raise GradeError(f"{ctx}: {qtype} answer missing value")
+        raise GradeError(f"{ctx} ({qid}): expected string 'company'")
+    if status == "answered" and qtype in COMPANY_TYPES and raw_company is None:
+        raise GradeError(f"{ctx} ({qid}): missing 'company'")
+    if (
+        status == "answered"
+        and qtype in (EXACT_VALUE_TYPES | TOLERANCE_VALUE_TYPES)
+        and value_dec is None
+    ):
+        raise GradeError(f"{ctx} ({qid}): missing 'value'")
 
     return AnswerRecord(
         qid=qid, status=status, value=value_dec, company=raw_company,
-        source=source, qtype=qtype, metric=metric, date=date_str, company_ids=tuple(cids),
+        source=source, qtype=qtype, metric=metric, date=date_str,
+        company_ids=tuple(cids), block=block,
     )
 
 
@@ -315,19 +398,95 @@ def _iter_jsonl_dicts(path: Path) -> list[tuple[int, dict[str, Any]]]:
     return rows
 
 
-def _load_answers(answers_path: Path) -> list[AnswerRecord]:
+def _load_answers(
+    answers_path: Path, benchmark: str = DEFAULT_BENCHMARK
+) -> list[AnswerRecord]:
     rows = _iter_jsonl_dicts(answers_path)
     if not rows:
         raise GradeError(f"empty answers file: {answers_path}")
     records: list[AnswerRecord] = []
     seen: set[str] = set()
     for line_no, obj in rows:
-        rec = _validate_answer_obj(obj, f"{answers_path}:{line_no}")
+        rec = _validate_answer_obj(obj, f"{answers_path}:{line_no}", benchmark=benchmark)
         if rec.qid in seen:
             raise GradeError(f"{answers_path}:{line_no}: duplicate answer id {rec.qid!r}")
         seen.add(rec.qid)
         records.append(rec)
     return records
+
+
+def _extract_spec_company_ids(spec: dict[str, Any], ctx: str) -> tuple[str, ...]:
+    companies = spec.get("companies")
+    if not isinstance(companies, list):
+        raise GradeError(f"{ctx}: invalid 'companies'")
+    cids: list[str] = []
+    for entry in companies:
+        if not isinstance(entry, dict):
+            raise GradeError(f"{ctx}: invalid 'companies' entry")
+        cid = entry.get("company_id")
+        if not isinstance(cid, str) or not cid:
+            raise GradeError(f"{ctx}: invalid 'company_id' in 'companies'")
+        cids.append(cid)
+    return tuple(cids)
+
+
+def _load_specs(specs_path: Path, answers: list[AnswerRecord]) -> dict[str, str | None]:
+    specs_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
+    for line_no, obj in _iter_jsonl_dicts(specs_path):
+        qid = obj.get("id")
+        if not isinstance(qid, str) or not qid:
+            raise GradeError(f"{specs_path}:{line_no}: invalid 'id'")
+        if qid in specs_by_id:
+            raise GradeError(f"{specs_path}:{line_no}: duplicate id {qid!r}")
+        specs_by_id[qid] = (line_no, obj)
+
+    ans_ids = {a.qid for a in answers}
+    if set(specs_by_id.keys()) != ans_ids:
+        raise GradeError(f"{specs_path}: ids do not match answers.jsonl")
+
+    first_metrics: dict[str, str | None] = {}
+    all_metrics = AMOUNT_METRICS | RATIO_METRICS
+    for ans in answers:
+        line_no, spec = specs_by_id[ans.qid]
+        ctx = f"{specs_path}:{line_no} ({ans.qid})"
+        if spec.get("type") != ans.qtype:
+            raise GradeError(f"{ctx}: 'type' does not match answers.jsonl")
+        if spec.get("source") != ans.source:
+            raise GradeError(f"{ctx}: 'source' does not match answers.jsonl")
+        if spec.get("metric") != ans.metric:
+            raise GradeError(f"{ctx}: 'metric' does not match answers.jsonl")
+        if spec.get("date") != ans.date:
+            raise GradeError(f"{ctx}: 'date' does not match answers.jsonl")
+        if _extract_spec_company_ids(spec, ctx) != ans.company_ids:
+            raise GradeError(f"{ctx}: 'companies' does not match answers.jsonl 'company_ids'")
+        if "first_metric" not in spec:
+            raise GradeError(f"{ctx}: missing 'first_metric'")
+        fm = spec["first_metric"]
+        if ans.qtype in FIRST_METRIC_TYPES:
+            if fm not in all_metrics:
+                raise GradeError(f"{ctx}: invalid or missing 'first_metric'")
+        elif fm is not None:
+            raise GradeError(f"{ctx}: 'first_metric' must be null")
+        first_metrics[ans.qid] = fm
+    return first_metrics
+
+
+def _load_briefs(briefs_path: Path, valid_ids: frozenset[str]) -> dict[str, str]:
+    words_by_id: dict[str, str] = {}
+    for line_no, obj in _iter_jsonl_dicts(briefs_path):
+        qid = obj.get("id")
+        if not isinstance(qid, str) or not qid:
+            raise GradeError(f"{briefs_path}:{line_no}: invalid 'id'")
+        if qid in words_by_id:
+            raise GradeError(f"{briefs_path}:{line_no}: duplicate id {qid!r}")
+        words = obj.get("words")
+        if words not in WORDS_ORDER:
+            raise GradeError(f"{briefs_path}:{line_no} ({qid}): invalid 'words'")
+        words_by_id[qid] = words
+
+    if frozenset(words_by_id.keys()) != valid_ids:
+        raise GradeError(f"{briefs_path}: ids do not match answers.jsonl")
+    return words_by_id
 
 
 def _load_facts(facts_path: Path) -> FactsMap:
@@ -374,9 +533,9 @@ def _load_responses(responses_path: Path, valid_ids: frozenset[str]) -> dict[str
 
 
 def _values_match(qtype: str, candidate: Decimal, expected: Decimal) -> bool:
-    if qtype == "direct":
+    if qtype in EXACT_VALUE_TYPES:
         return candidate == expected
-    if qtype == "calculation":
+    if qtype in TOLERANCE_VALUE_TYPES:
         prec, max_exp = _expected_prec_and_exp(expected)
         with localcontext() as ctx:
             ctx.prec = prec
@@ -422,10 +581,57 @@ def _is_other_metric_match(ans: AnswerRecord, candidate: Decimal, facts: FactsMa
     return False
 
 
+def _find_fact_value(
+    facts: FactsMap, source: str, company_id: str, metric: str
+) -> Decimal | None:
+    for fact_metric, fact_val in facts.get((source, company_id), ()):
+        if fact_metric == metric:
+            return fact_val
+    return None
+
+
+def _two_step_correct_company(ans: AnswerRecord, facts: FactsMap) -> str:
+    if ans.first_metric is None:
+        raise GradeError(f"{ans.qid}: missing 'first_metric' for two_step")
+    if not ans.company_ids:
+        raise GradeError(f"{ans.qid}: empty 'company_ids' for two_step")
+    ranked: list[tuple[str, Decimal]] = []
+    for cid in ans.company_ids:
+        val = _find_fact_value(facts, ans.source, cid, ans.first_metric)
+        if val is None:
+            raise GradeError(
+                f"{ans.qid}: missing first_metric {ans.first_metric!r} in facts.csv for {cid!r}"
+            )
+        ranked.append((cid, val))
+    return max(ranked, key=lambda pair: pair[1])[0]
+
+
+def _classify_two_step_wrong(
+    ans: AnswerRecord, candidate: Decimal, expected: Decimal, facts: FactsMap
+) -> str:
+    if _values_match("two_step", candidate.copy_negate(), expected):
+        return "sign"
+    if _is_percent_match(candidate, expected):
+        return "percent"
+    correct_cid = _two_step_correct_company(ans, facts)
+    for cid in ans.company_ids:
+        if cid == correct_cid:
+            continue
+        other_val = _find_fact_value(facts, ans.source, cid, ans.metric)
+        if other_val is not None and _values_match("two_step", candidate, other_val):
+            return "other_company"
+    for fact_metric, fact_val in facts.get((ans.source, correct_cid), ()):
+        if fact_metric == ans.metric or fact_metric not in RATIO_METRICS:
+            continue
+        if _values_match("two_step", candidate, fact_val):
+            return "other_metric"
+    return "other"
+
+
 def _classify_wrong_detail(
     ans: AnswerRecord, parsed: ParsedResponse, facts: FactsMap
 ) -> str:
-    if ans.qtype == "comparison":
+    if ans.qtype in COMPANY_TYPES:
         if parsed.company is None:
             return "wrong_field"
         return "other_company" if parsed.company in ans.company_ids else "unknown_company"
@@ -433,12 +639,21 @@ def _classify_wrong_detail(
     if parsed.value is None or ans.value is None:
         return "wrong_field"
 
+    if ans.qtype == "count":
+        return "other"
+
     candidate = _parse_decimal(parsed.value, ans.qid)
     expected = ans.value
+
+    if ans.qtype == "two_step":
+        return _classify_two_step_wrong(ans, candidate, expected, facts)
+
     if _values_match(ans.qtype, candidate.copy_negate(), expected):
         return "sign"
-    if ans.qtype == "direct" and _is_scale_match(candidate, expected):
+    if ans.qtype in ("direct", "restated") and _is_scale_match(candidate, expected):
         return "scale"
+    if ans.qtype == "restated":
+        return "other"
     if ans.qtype == "calculation" and _is_percent_match(candidate, expected):
         return "percent"
     if _is_other_metric_match(ans, candidate, facts):
@@ -453,34 +668,63 @@ def _prev_year_month_end(date_iso: str) -> str:
     return dt.date(prev_year, closing.month, last_day).isoformat()
 
 
-def required_evidence(ans: AnswerRecord) -> frozenset[tuple[str, str, str]]:
-    """Return required (source, account, period) tuples for an answered question."""
-    dataset = SOURCE_DATASET[ans.source]
-    accounts = DIRECT_ACCOUNTS[ans.source]
+def _metric_evidence(
+    source: str, metric: str, date_iso: str, qid: str
+) -> frozenset[tuple[str, str, str]]:
+    dataset = SOURCE_DATASET[source]
+    accounts = DIRECT_ACCOUNTS[source]
 
-    if ans.metric == "asset_growth":
+    if metric == "asset_growth":
         acct = accounts["total_assets"]
         return frozenset({
-            (dataset, acct, ans.date),
-            (dataset, acct, _prev_year_month_end(ans.date)),
+            (dataset, acct, date_iso),
+            (dataset, acct, _prev_year_month_end(date_iso)),
         })
 
-    if ans.metric in RATIO_COMPONENTS:
-        comp_a, comp_b = RATIO_COMPONENTS[ans.metric]
+    if metric in RATIO_COMPONENTS:
+        comp_a, comp_b = RATIO_COMPONENTS[metric]
         if comp_a not in accounts or comp_b not in accounts:
-            raise GradeError(f"{ans.qid}: unsupported metric {ans.metric!r} for {ans.source!r}")
+            raise GradeError(f"{qid}: unsupported metric {metric!r} for {source!r}")
         return frozenset({
-            (dataset, accounts[comp_a], ans.date),
-            (dataset, accounts[comp_b], ans.date),
+            (dataset, accounts[comp_a], date_iso),
+            (dataset, accounts[comp_b], date_iso),
         })
 
-    if ans.metric not in accounts:
-        raise GradeError(f"{ans.qid}: unsupported metric {ans.metric!r} for {ans.source!r}")
-    return frozenset({(dataset, accounts[ans.metric], ans.date)})
+    if metric not in accounts:
+        raise GradeError(f"{qid}: unsupported metric {metric!r} for {source!r}")
+    return frozenset({(dataset, accounts[metric], date_iso)})
+
+
+def required_evidence(ans: AnswerRecord) -> frozenset[tuple[str, str, str]]:
+    """Return required (source, account, period) tuples for an answered question."""
+    if ans.qtype == "cross":
+        return (
+            _metric_evidence("sec", ans.metric, ans.date, ans.qid)
+            | _metric_evidence("cvm", ans.metric, ans.date, ans.qid)
+        )
+    if ans.qtype == "restated":
+        if ans.source != "cvm":
+            raise GradeError(f"{ans.qid}: restated requires source 'cvm'")
+        accounts = DIRECT_ACCOUNTS["cvm"]
+        if ans.metric not in accounts:
+            raise GradeError(f"{ans.qid}: unsupported restated metric {ans.metric!r}")
+        acct = accounts[ans.metric]
+        return frozenset({
+            (CVM_RESTATED_OLD_DATASET, acct, ans.date),
+            (SOURCE_DATASET["cvm"], acct, ans.date),
+        })
+    if ans.qtype == "two_step":
+        if ans.first_metric is None:
+            raise GradeError(f"{ans.qid}: missing 'first_metric' for two_step")
+        return (
+            _metric_evidence(ans.source, ans.first_metric, ans.date, ans.qid)
+            | _metric_evidence(ans.source, ans.metric, ans.date, ans.qid)
+        )
+    return _metric_evidence(ans.source, ans.metric, ans.date, ans.qid)
 
 
 def grade_one(ans: AnswerRecord, raw_response: str | None, facts: FactsMap) -> GradedRecord:
-    """Grade a single question according to ADR 0007 E5 and ADR 0010 J1-J5."""
+    """Grade a single question according to ADR 0007 E5, ADR 0010 J1-J5, and ADR 0016 S3-S4."""
     if raw_response is None:
         return GradedRecord(ans.qid, "missing", None, None)
 
@@ -496,7 +740,7 @@ def grade_one(ans: AnswerRecord, raw_response: str | None, facts: FactsMap) -> G
         return GradedRecord(ans.qid, "gave_up", None, None)
 
     evidence_ok = required_evidence(ans).issubset(frozenset(parsed.evidence))
-    if ans.qtype == "comparison":
+    if ans.qtype in COMPANY_TYPES:
         is_hit = parsed.company is not None and parsed.company == ans.company
     else:
         is_hit = (
@@ -582,6 +826,7 @@ def build_summary(
     responses_sha256: str,
     answers_sha256: str,
     grader_sha256: str,
+    benchmark: str = DEFAULT_BENCHMARK,
 ) -> dict[str, Any]:
     """Build the summary.json dictionary from graded records."""
     total = len(graded)
@@ -590,30 +835,40 @@ def build_summary(
     outcomes, details = _count_outcomes_and_details(graded)
 
     pairs = list(zip(answers, graded))
-    ts_keys = [f"{qt}/{src}" for qt in TYPE_ORDER for src in SOURCE_ORDER]
+    ts_keys = [f"{qt}/{src}" for qt in V2_TYPE_ORDER for src in V2_SOURCE_ORDER]
     no_ans_n = sum(1 for a in answers if a.status == "no_answer")
     ans_n = sum(1 for a in answers if a.status == "answered")
     ev_eval = [g for g in graded if g.evidence_ok is not None]
 
-    return {
-        "name": name, "split": split, "hits": hits, "total": total,
-        "accuracy": hits / total, "ci95": [low, high],
-        "outcomes": outcomes, "details": details,
-        "by_type": _group_accuracy(pairs, list(TYPE_ORDER), lambda a: a.qtype),
-        "by_source": _group_accuracy(pairs, list(SOURCE_ORDER), lambda a: a.source),
+    summary: dict[str, Any] = {
+        "name": name,
+        "split": split,
+        "benchmark": benchmark,
+        "hits": hits,
+        "total": total,
+        "accuracy": hits / total,
+        "ci95": [low, high],
+        "outcomes": outcomes,
+        "details": details,
+        "by_type": _group_accuracy(pairs, list(V2_TYPE_ORDER), lambda a: a.qtype),
+        "by_source": _group_accuracy(pairs, list(V2_SOURCE_ORDER), lambda a: a.source),
         "by_type_and_source": _group_accuracy(
             pairs, ts_keys, lambda a: f"{a.qtype}/{a.source}"
         ),
-        "invented_rate": outcomes["invented"] / no_ans_n if no_ans_n > 0 else None,
-        "gave_up_rate": outcomes["gave_up"] / ans_n if ans_n > 0 else None,
-        "evidence": {
-            "ok": sum(1 for g in ev_eval if g.evidence_ok is True),
-            "total": len(ev_eval),
-        },
-        "responses_sha256": responses_sha256,
-        "answers_sha256": answers_sha256,
-        "grader_sha256": grader_sha256,
     }
+    if benchmark == "v2":
+        summary["by_block"] = _group_accuracy(pairs, list(BLOCK_ORDER), lambda a: a.block)
+        summary["by_words"] = _group_accuracy(pairs, list(WORDS_ORDER), lambda a: a.words)
+    summary["invented_rate"] = outcomes["invented"] / no_ans_n if no_ans_n > 0 else None
+    summary["gave_up_rate"] = outcomes["gave_up"] / ans_n if ans_n > 0 else None
+    summary["evidence"] = {
+        "ok": sum(1 for g in ev_eval if g.evidence_ok is True),
+        "total": len(ev_eval),
+    }
+    summary["responses_sha256"] = responses_sha256
+    summary["answers_sha256"] = answers_sha256
+    summary["grader_sha256"] = grader_sha256
+    return summary
 
 
 # ------------------------------------------------------------------ score command
@@ -627,6 +882,7 @@ def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
 def _append_exam_run(
     root: Path,
     name: str,
+    benchmark: str,
     responses_sha256: str,
     answers_sha256: str,
     grader_sha256: str,
@@ -638,6 +894,7 @@ def _append_exam_run(
     entry = {
         "utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "name": name,
+        "benchmark": benchmark,
         "responses_sha256": responses_sha256,
         "answers_sha256": answers_sha256,
         "grader_sha256": grader_sha256,
@@ -657,17 +914,35 @@ def _verify_file_sha256(path: Path, expected: str) -> str:
     return actual
 
 
-def _verify_benchmark_files(bench_dir: Path, split: str) -> tuple[Path, str, Path]:
-    expected_ans_sha, expected_facts_sha = _load_and_verify_meta(bench_dir, split)
+def _verify_benchmark_files(
+    bench_dir: Path, split: str, benchmark: str = DEFAULT_BENCHMARK
+) -> BenchmarkFiles:
+    hashes = _load_and_verify_meta(bench_dir, split, benchmark=benchmark)
     answers_path = bench_dir / split / "answers.jsonl"
-    answers_sha256 = _verify_file_sha256(answers_path, expected_ans_sha)
+    answers_sha256 = _verify_file_sha256(answers_path, hashes.answers)
 
     facts_path = bench_dir / "inputs" / "facts.csv"
-    if expected_facts_sha is not None:
-        _verify_file_sha256(facts_path, expected_facts_sha)
+    if hashes.facts is not None:
+        _verify_file_sha256(facts_path, hashes.facts)
     elif not facts_path.is_file():
         raise GradeError(f"missing facts file: {facts_path}")
-    return answers_path, answers_sha256, facts_path
+
+    specs_path: Path | None = None
+    briefs_path: Path | None = None
+    if hashes.specs is not None:
+        specs_path = bench_dir / split / "specs.jsonl"
+        _verify_file_sha256(specs_path, hashes.specs)
+    if hashes.briefs is not None:
+        briefs_path = bench_dir / split / "briefs.jsonl"
+        _verify_file_sha256(briefs_path, hashes.briefs)
+
+    return BenchmarkFiles(
+        answers_path=answers_path,
+        answers_sha256=answers_sha256,
+        facts_path=facts_path,
+        specs_path=specs_path,
+        briefs_path=briefs_path,
+    )
 
 
 def _write_score_outputs(
@@ -693,8 +968,11 @@ def score_run(
     out_dir: Path,
     name: str,
     confirm_exam: bool,
+    benchmark: str = DEFAULT_BENCHMARK,
 ) -> dict[str, Any]:
     """Validate inputs, grade all questions, log exam runs, and write outputs."""
+    if benchmark not in VALID_BENCHMARKS:
+        raise GradeError(f"invalid benchmark {benchmark!r}")
     if split not in VALID_SPLITS:
         raise GradeError(f"invalid split {split!r}")
     if split == "exam" and not confirm_exam:
@@ -704,12 +982,20 @@ def score_run(
     if out_dir.exists():
         raise GradeError(f"output directory already exists: {out_dir}")
 
-    bench_dir = root / "benchmark" / BENCHMARK_VERSION
-    answers_path, answers_sha256, facts_path = _verify_benchmark_files(bench_dir, split)
+    bench_dir = root / "benchmark" / benchmark
+    files = _verify_benchmark_files(bench_dir, split, benchmark=benchmark)
 
-    answers = _load_answers(answers_path)
-    facts = _load_facts(facts_path)
-    responses = _load_responses(responses_path, frozenset(a.qid for a in answers))
+    answers = _load_answers(files.answers_path, benchmark=benchmark)
+    valid_ids = frozenset(a.qid for a in answers)
+    if files.specs_path is not None:
+        first_metrics = _load_specs(files.specs_path, answers)
+        answers = [replace(a, first_metric=first_metrics[a.qid]) for a in answers]
+    if files.briefs_path is not None:
+        words_by_id = _load_briefs(files.briefs_path, valid_ids)
+        answers = [replace(a, words=words_by_id[a.qid]) for a in answers]
+
+    facts = _load_facts(files.facts_path)
+    responses = _load_responses(responses_path, valid_ids)
 
     responses_sha256 = sha256_file(responses_path)
     grader_sha256 = sha256_file(Path(__file__).resolve())
@@ -717,14 +1003,15 @@ def score_run(
     graded = [grade_one(ans, responses.get(ans.qid), facts) for ans in answers]
     summary = build_summary(
         name=name, split=split, answers=answers, graded=graded,
-        responses_sha256=responses_sha256, answers_sha256=answers_sha256,
-        grader_sha256=grader_sha256,
+        responses_sha256=responses_sha256, answers_sha256=files.answers_sha256,
+        grader_sha256=grader_sha256, benchmark=benchmark,
     )
 
     if split == "exam":
         _append_exam_run(
-            root=root, name=name, responses_sha256=responses_sha256,
-            answers_sha256=answers_sha256, grader_sha256=grader_sha256,
+            root=root, name=name, benchmark=benchmark,
+            responses_sha256=responses_sha256,
+            answers_sha256=files.answers_sha256, grader_sha256=grader_sha256,
             hits=summary["hits"], total=summary["total"],
         )
 
@@ -751,7 +1038,13 @@ def _print_score_summary(summary: dict[str, Any], out_dir: Path) -> None:
         f"Gave-up rate: {_format_rate(summary['gave_up_rate'])}"
     )
     print(f"  Evidence: {ev['ok']}/{ev['total']}")
-    for heading, field in (("By type:", "by_type"), ("By source:", "by_source")):
+    sections: tuple[tuple[str, str], ...] = (
+        ("By type:", "by_type"),
+        ("By source:", "by_source"),
+    )
+    if summary["benchmark"] == "v2":
+        sections = (*sections, ("By block:", "by_block"), ("By words:", "by_words"))
+    for heading, field in sections:
         print(f"  {heading}")
         for key, block in summary[field].items():
             b_lo, b_hi = block["ci95"]
@@ -779,6 +1072,8 @@ def _load_summary_header(summary_path: Path) -> tuple[dict[str, Any], int]:
         raise GradeError(f"{summary_path}: missing valid 'name'")
     if split not in VALID_SPLITS:
         raise GradeError(f"{summary_path}: invalid 'split' {split!r}")
+    if "benchmark" in summary and summary["benchmark"] not in VALID_BENCHMARKS:
+        raise GradeError(f"{summary_path}: invalid 'benchmark'")
     if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
         raise GradeError(f"{summary_path}: invalid 'total' {total!r}")
     return summary, total
@@ -816,6 +1111,12 @@ def compare_runs(dir_a: Path, dir_b: Path) -> CompareResult:
     if sum_a["split"] != sum_b["split"]:
         raise GradeError(
             f"cannot compare different splits: {sum_a['split']!r} vs {sum_b['split']!r}"
+        )
+    bench_a = sum_a.get("benchmark", DEFAULT_BENCHMARK)
+    bench_b = sum_b.get("benchmark", DEFAULT_BENCHMARK)
+    if bench_a != bench_b:
+        raise GradeError(
+            f"cannot compare different benchmarks: {bench_a!r} vs {bench_b!r}"
         )
     if set(out_a.keys()) != set(out_b.keys()):
         raise GradeError("graded directories do not have the same question ids")
@@ -856,13 +1157,19 @@ def _print_compare_result(res: CompareResult) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Grade benchmark v1 responses and compare two graded runs.",
+        description="Grade benchmark v1 or v2 responses and compare two graded runs.",
         allow_abbrev=False,
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     score_p = sub.add_parser(
         "score", help="Grade a JSONL file of responses.", allow_abbrev=False
+    )
+    score_p.add_argument(
+        "--benchmark",
+        default=DEFAULT_BENCHMARK,
+        choices=("v1", "v2"),
+        help="Benchmark version (default: v1)",
     )
     score_p.add_argument("--split", required=True, choices=("dev", "exam"))
     score_p.add_argument("--responses", required=True, help="Input JSONL responses file")
@@ -890,6 +1197,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
             summary = score_run(
                 root=Path(root), split=args.split, responses_path=Path(args.responses),
                 out_dir=Path(args.out), name=args.name, confirm_exam=args.confirm_exam,
+                benchmark=args.benchmark,
             )
             _print_score_summary(summary, Path(args.out))
             return 0
