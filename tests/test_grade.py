@@ -5,7 +5,10 @@ import csv
 import datetime as dt
 import hashlib
 import json
+import subprocess
 import sys
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -2294,3 +2297,797 @@ def test_score_real_dev_split_smoke(tmp_path: Path) -> None:
     assert len(summary["by_type"]) == 4
     assert len(summary["by_source"]) == 2
     assert len(summary["by_type_and_source"]) == 8
+
+
+# ------------------------------------------------------------------ mutation-closing tests
+
+
+class TestDataclassesAndHelpers:
+    def test_dataclasses_are_frozen(self) -> None:
+        parsed = grade.ParsedResponse("no_answer", None, None, ())
+        answer = grade.AnswerRecord(
+            qid="q1",
+            status="no_answer",
+            value=None,
+            company=None,
+            source="sec",
+            qtype="no_answer",
+            metric="total_assets",
+            date="2025-12-31",
+            company_ids=("1",),
+        )
+        graded = grade.GradedRecord("q1", "correct", None, None)
+        compared = grade.CompareResult("A", "B", "dev", 1, 1, 0, 1, 0, 1.0, "No difference can be claimed")
+
+        with pytest.raises(FrozenInstanceError):
+            parsed.status = "answered"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            answer.qid = "q2"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            graded.outcome = "wrong"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            compared.total = 2  # type: ignore[misc]
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '{"status":"no_answer","value":NaN,"company":null,"evidence":[]}',
+            '{"status":"no_answer","value":Infinity,"company":null,"evidence":[]}',
+            '{"status":"no_answer","value":-Infinity,"company":null,"evidence":[]}',
+            _resp(
+                status="no_answer",
+                value=None,
+                company=None,
+                evidence=[{"source": "s", "account": "a", "period": 2025}],
+            ),
+        ],
+    )
+    def test_parse_response_rejects_json_constants_and_non_string_period(self, raw: str) -> None:
+        assert grade.parse_response(raw) is None
+
+    def test_parse_response_rejects_non_string_input(self) -> None:
+        assert grade.parse_response(123) is None  # type: ignore[arg-type]
+        assert grade.parse_response(None) is None  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("bad_text", ["not-a-number", "", "NaN", "Infinity", "-Infinity"])
+    def test_parse_decimal_rejects_invalid_and_non_finite(self, bad_text: str) -> None:
+        with pytest.raises(grade.GradeError):
+            grade._parse_decimal(bad_text, "test-ctx")
+
+    def test_values_match_extreme_precision_and_unsupported_qtype(self) -> None:
+        # Negative large adjusted exponent requires abs(adjusted()) for exact tolerance
+        assert grade._values_match(
+            "calculation",
+            Decimal("0.0001" + "0" * 55 + "1"),
+            Decimal("1e-60"),
+        )
+        # Positive adjusted exponent beyond 21 digits requires max() not min()
+        assert grade._values_match(
+            "calculation",
+            Decimal("1" + "0" * 25 + ".0001"),
+            Decimal("1e25"),
+        )
+        # >50 significant digits with adj=0 requires digits + 20, not digits - 20
+        assert grade._values_match(
+            "calculation",
+            Decimal("1.0001" + "0" * 51 + "1"),
+            Decimal("1." + "0" * 55 + "1"),
+        )
+        # adj=60 with 1 digit requires adj + 20, not adj - 20
+        assert grade._values_match(
+            "calculation",
+            Decimal("1" + "0" * 60 + ".0001"),
+            Decimal("1e60"),
+        )
+        # Exponent above 999_999 requires max_exp = max(999_999, adj + 20)
+        huge_exp = Decimal("1e1000005")
+        assert grade._values_match("calculation", huge_exp, huge_exp)
+
+        with pytest.raises(grade.GradeError):
+            grade._values_match("comparison", Decimal("1"), Decimal("1"))
+
+    def test_is_other_metric_match_requires_single_company_id(self) -> None:
+        ans = grade.AnswerRecord(
+            qid="q1",
+            status="answered",
+            value=Decimal("100"),
+            company=None,
+            source="sec",
+            qtype="direct",
+            metric="total_assets",
+            date="2025-12-31",
+            company_ids=("1", "2"),
+        )
+        with pytest.raises(grade.GradeError):
+            grade._is_other_metric_match(ans, Decimal("200"), {})
+
+    def test_required_evidence_rejects_unsupported_source_metric_pairs(self) -> None:
+        sec_net_margin = grade.AnswerRecord(
+            qid="q1",
+            status="answered",
+            value=Decimal("0.1"),
+            company=None,
+            source="sec",
+            qtype="calculation",
+            metric="net_margin",
+            date="2025-12-31",
+            company_ids=("1",),
+        )
+        with pytest.raises(grade.GradeError):
+            grade.required_evidence(sec_net_margin)
+
+        sec_revenue = grade.AnswerRecord(
+            qid="q2",
+            status="answered",
+            value=Decimal("100"),
+            company=None,
+            source="sec",
+            qtype="direct",
+            metric="revenue",
+            date="2025-12-31",
+            company_ids=("1",),
+        )
+        with pytest.raises(grade.GradeError):
+            grade.required_evidence(sec_revenue)
+
+
+class TestAdditionalGradingDetailsAndSummary:
+    def _grade_single(
+        self,
+        tmp_path: Path,
+        answer: dict[str, Any],
+        response_text: str,
+        facts: list[list[str]] | None = None,
+    ) -> dict[str, Any]:
+        root = _make_bench(tmp_path / "repo", [answer], facts or [])
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answer["id"], "response": response_text}])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(resp_path),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "single",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        return json.loads((out / "graded.jsonl").read_text(encoding="utf-8").strip())
+
+    def test_cash_and_revenue_direct_and_other_metric_classification(self, tmp_path: Path) -> None:
+        facts = [
+            ["sec", "100", "cash", "1000"],
+            ["sec", "100", "total_assets", "5000"],
+            ["cvm", "11", "revenue", "2000"],
+            ["cvm", "11", "total_assets", "8000"],
+        ]
+        cash_ans = {
+            "id": "q-cash",
+            "status": "answered",
+            "value": "1000",
+            "company": None,
+            "source": "sec",
+            "type": "direct",
+            "reason": None,
+            "metric": "cash",
+            "date": "2025-12-31",
+            "company_ids": ["100"],
+        }
+        r_cash_ok = self._grade_single(tmp_path / "c_ok", cash_ans, _resp("answered", value="1000"), facts)
+        assert r_cash_ok["outcome"] == "correct"
+
+        r_cash_other = self._grade_single(tmp_path / "c_oth", cash_ans, _resp("answered", value="5000"), facts)
+        assert r_cash_other["outcome"] == "wrong"
+        assert r_cash_other["detail"] == "other_metric"
+
+        rev_ans = {
+            "id": "q-rev",
+            "status": "answered",
+            "value": "2000",
+            "company": None,
+            "source": "cvm",
+            "type": "direct",
+            "reason": None,
+            "metric": "revenue",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        r_rev_ok = self._grade_single(tmp_path / "r_ok", rev_ans, _resp("answered", value="2000"), facts)
+        assert r_rev_ok["outcome"] == "correct"
+
+        r_rev_other = self._grade_single(tmp_path / "r_oth", rev_ans, _resp("answered", value="8000"), facts)
+        assert r_rev_other["outcome"] == "wrong"
+        assert r_rev_other["detail"] == "other_metric"
+
+    def test_percent_lower_boundary_exact_and_below(self, tmp_path: Path) -> None:
+        calc_ans = {
+            "id": "q-pct",
+            "status": "answered",
+            "value": "0.1234000000",
+            "company": None,
+            "source": "cvm",
+            "type": "calculation",
+            "reason": None,
+            "metric": "net_margin",
+            "date": "2025-12-31",
+            "company_ids": ["11"],
+        }
+        r_low = self._grade_single(tmp_path / "low", calc_ans, _resp("answered", value="12.33"))
+        assert r_low["detail"] == "percent"
+
+        r_below = self._grade_single(tmp_path / "below", calc_ans, _resp("answered", value="12.3299"))
+        assert r_below["detail"] == "other"
+
+    def test_summary_group_accuracy_ci95_single_counts_and_stdout_report(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = _make_bench(tmp_path / "repo", _sample_answers(), _sample_facts())
+        responses = tmp_path / "responses.jsonl"
+        _write_jsonl(
+            responses,
+            [
+                {"id": "v1-dev-001", "response": _resp("answered", value="5000000")},
+                {"id": "v1-dev-002", "response": _resp("no_answer")},
+                {"id": "v1-dev-003", "response": "bad"},
+                {"id": "v1-dev-004", "response": _resp("answered", value="1")},
+                {"id": "v1-dev-006", "response": _resp("no_answer")},
+            ],
+        )
+        out_dir = tmp_path / "nested" / "sub" / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "dev",
+                    "--responses",
+                    str(responses),
+                    "--out",
+                    str(out_dir),
+                    "--name",
+                    "report-sys",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        stdout = capsys.readouterr().out
+        summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        # Fractional group accuracy and ordered Wilson CI [low, high]
+        sec_block = summary["by_source"]["sec"]
+        assert sec_block["accuracy"] == pytest.approx(2 / 3)
+        expected_lo, expected_hi = grade.wilson_ci95(2, 3)
+        assert sec_block["ci95"] == [pytest.approx(expected_lo), pytest.approx(expected_hi)]
+        assert sec_block["ci95"][0] < sec_block["ci95"][1]
+
+        # Report lines printed to stdout
+        assert "Graded report-sys (dev)" in stdout
+        assert "Accuracy: 2/6 (33.33%, 95% Wilson CI [" in stdout
+        assert "Outcomes: {" in stdout
+        assert "Wrong details: {" in stdout
+        assert "Invented rate: 50.00% | Gave-up rate: 25.00%" in stdout
+        assert "Evidence: 0/1" in stdout
+        assert "  By type:\n" in stdout
+        assert "  By source:\n" in stdout
+        assert stdout.index("By type:") < stdout.index("By source:")
+        assert f"    sec: 2/3 (66.67%, CI [{expected_lo:.3f}, {expected_hi:.3f}])" in stdout
+        assert f"  Output: {out_dir}" in stdout
+
+    def test_single_answered_and_no_answer_rates_and_na_formatting(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 1 answered + 1 no_answer -> both rates must be numeric (not None)
+        pair_answers = [_sample_answers()[0], _sample_answers()[3]]
+        root1 = _make_bench(tmp_path / "r1", pair_answers, [])
+        resp1 = tmp_path / "resp1.jsonl"
+        _write_jsonl(
+            resp1,
+            [
+                {"id": "v1-dev-001", "response": _resp("no_answer")},
+                {"id": "v1-dev-004", "response": _resp("answered", value="1")},
+            ],
+        )
+        out1 = tmp_path / "out1"
+        assert (
+            grade.main(
+                ["score", "--split", "dev", "--responses", str(resp1), "--out", str(out1), "--name", "pair"],
+                root=root1,
+            )
+            == 0
+        )
+        capsys.readouterr()
+        s1 = json.loads((out1 / "summary.json").read_text(encoding="utf-8"))
+        assert s1["invented_rate"] == 1.0
+        assert s1["gave_up_rate"] == 1.0
+
+        # Only answered (0 no_answer) -> invented_rate is None and prints "n/a"
+        root2 = _make_bench(tmp_path / "r2", [_sample_answers()[0]], [])
+        resp2 = tmp_path / "resp2.jsonl"
+        _write_jsonl(resp2, [{"id": "v1-dev-001", "response": _resp("answered", value="5000000")}])
+        out2 = tmp_path / "out2"
+        assert (
+            grade.main(
+                ["score", "--split", "dev", "--responses", str(resp2), "--out", str(out2), "--name", "only-ans"],
+                root=root2,
+            )
+            == 0
+        )
+        stdout2 = capsys.readouterr().out
+        s2 = json.loads((out2 / "summary.json").read_text(encoding="utf-8"))
+        assert s2["invented_rate"] is None
+        assert s2["gave_up_rate"] == 0.0
+        assert "Invented rate: n/a | Gave-up rate: 0.00%" in stdout2
+
+        # Only no_answer (0 answered) -> gave_up_rate is None and prints "n/a"
+        root3 = _make_bench(tmp_path / "r3", [_sample_answers()[3]], [])
+        resp3 = tmp_path / "resp3.jsonl"
+        _write_jsonl(resp3, [{"id": "v1-dev-004", "response": _resp("no_answer")}])
+        out3 = tmp_path / "out3"
+        assert (
+            grade.main(
+                ["score", "--split", "dev", "--responses", str(resp3), "--out", str(out3), "--name", "only-na"],
+                root=root3,
+            )
+            == 0
+        )
+        stdout3 = capsys.readouterr().out
+        s3 = json.loads((out3 / "summary.json").read_text(encoding="utf-8"))
+        assert s3["invented_rate"] == 0.0
+        assert s3["gave_up_rate"] is None
+        assert "Invented rate: 0.00% | Gave-up rate: n/a" in stdout3
+
+    def test_utf8_non_ascii_written_unescaped_in_graded_summary_and_exam_log(
+        self, tmp_path: Path
+    ) -> None:
+        exam_ans = [
+            {
+                "id": "v1-exam-é",
+                "status": "no_answer",
+                "value": None,
+                "company": None,
+                "source": "sec",
+                "type": "no_answer",
+                "reason": "missing_year",
+                "metric": "total_assets",
+                "date": "2022-12-31",
+                "company_ids": ["1"],
+            }
+        ]
+        root = _make_bench(tmp_path / "repo", _sample_answers(), [], exam_answers=exam_ans)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [{"id": "v1-exam-é", "response": _resp("no_answer")}])
+        out = tmp_path / "out"
+        assert (
+            grade.main(
+                [
+                    "score",
+                    "--split",
+                    "exam",
+                    "--responses",
+                    str(resp),
+                    "--out",
+                    str(out),
+                    "--name",
+                    "evaluación",
+                    "--confirm-exam",
+                ],
+                root=root,
+            )
+            == 0
+        )
+        assert "v1-exam-é" in (out / "graded.jsonl").read_text(encoding="utf-8")
+        assert "evaluación" in (out / "summary.json").read_text(encoding="utf-8")
+        assert "evaluación" in (root / "results" / "exam_runs.jsonl").read_text(encoding="utf-8")
+
+
+class TestInputValidationAndFingerprints:
+    def test_meta_and_facts_sha256_validation(self, tmp_path: Path) -> None:
+        # 1. Missing meta.json -> GradeError
+        root_missing = tmp_path / "missing_meta"
+        (root_missing / "benchmark" / "v1").mkdir(parents=True)
+        resp = tmp_path / "r.jsonl"
+        _write_jsonl(resp, [])
+        with pytest.raises(grade.GradeError):
+            grade.score_run(root_missing, "dev", resp, tmp_path / "o1", "n", False)
+
+        # 2. Invalid JSON in meta.json -> GradeError
+        root_bad_json = _make_bench(tmp_path / "bad_json", _sample_answers(), _sample_facts())
+        (root_bad_json / "benchmark" / "v1" / "meta.json").write_text("{bad", encoding="utf-8")
+        with pytest.raises(grade.GradeError):
+            grade.score_run(root_bad_json, "dev", resp, tmp_path / "o2", "n", False)
+
+        # 3. Malformed meta.json (non-dict root, non-dict files) -> GradeError
+        for bad_meta in ("[]", json.dumps({"files": []})):
+            root_mal = _make_bench(tmp_path / f"mal_{len(bad_meta)}", _sample_answers(), _sample_facts())
+            (root_mal / "benchmark" / "v1" / "meta.json").write_text(bad_meta, encoding="utf-8")
+            with pytest.raises(grade.GradeError):
+                grade.score_run(root_mal, "dev", resp, tmp_path / f"om_{len(bad_meta)}", "n", False)
+
+        # 4. Invalid answers SHA entry in meta.json (empty string or non-string) -> GradeError
+        for bad_sha in ("", 123):
+            bench = tmp_path / f"bad_ans_sha_{type(bad_sha).__name__}"
+            bench.mkdir(parents=True)
+            (bench / "meta.json").write_text(
+                json.dumps({"files": {"dev/answers.jsonl": bad_sha}}), encoding="utf-8"
+            )
+            with pytest.raises(grade.GradeError):
+                grade._load_and_verify_meta(bench, "dev")
+
+        # 5. Tampered facts.csv when meta.json records inputs["facts.csv"] -> GradeError
+        root_tamper = _make_bench(tmp_path / "tamper_facts", _sample_answers(), _sample_facts())
+        facts_path = root_tamper / "benchmark" / "v1" / "inputs" / "facts.csv"
+        facts_path.write_text(
+            facts_path.read_text(encoding="utf-8").replace("5000000", "5000001", 1),
+            encoding="utf-8",
+            newline="\n",
+        )
+        with pytest.raises(grade.GradeError):
+            grade.score_run(root_tamper, "dev", resp, tmp_path / "o5", "n", False)
+
+        # 6. Invalid inputs["facts.csv"] entry in meta.json (empty or non-string) -> GradeError
+        for bad_fsha in ("", 123):
+            bench = tmp_path / f"bad_fsha_{type(bad_fsha).__name__}"
+            bench.mkdir(parents=True)
+            (bench / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "files": {"dev/answers.jsonl": "a" * 64},
+                        "inputs": {"facts.csv": bad_fsha},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with pytest.raises(grade.GradeError):
+                grade._load_and_verify_meta(bench, "dev")
+
+        # 7. meta.json without inputs key or with empty inputs dict still works when facts.csv exists
+        for idx, extra_meta in enumerate(({}, {"inputs": {}})):
+            root_no_inp = _make_bench(tmp_path / f"no_inp_{idx}", _sample_answers(), _sample_facts())
+            meta_file = root_no_inp / "benchmark" / "v1" / "meta.json"
+            meta_obj = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta_obj.pop("inputs", None)
+            meta_obj.update(extra_meta)
+            meta_file.write_text(json.dumps(meta_obj) + "\n", encoding="utf-8", newline="\n")
+            summary = grade.score_run(root_no_inp, "dev", resp, tmp_path / f"oni_{idx}", "ok", False)
+            assert summary["total"] == len(_sample_answers())
+
+        # 8. meta.json without inputs and missing facts.csv -> _verify_benchmark_files raises GradeError
+        root_no_facts = _make_bench(tmp_path / "no_facts", _sample_answers(), _sample_facts())
+        meta_file = root_no_facts / "benchmark" / "v1" / "meta.json"
+        meta_obj = json.loads(meta_file.read_text(encoding="utf-8"))
+        meta_obj.pop("inputs", None)
+        meta_file.write_text(json.dumps(meta_obj) + "\n", encoding="utf-8", newline="\n")
+        (root_no_facts / "benchmark" / "v1" / "inputs" / "facts.csv").unlink()
+        with pytest.raises(grade.GradeError):
+            grade._verify_benchmark_files(root_no_facts / "benchmark" / "v1", "dev")
+
+        # 9. Missing answers.jsonl -> GradeError (not FileNotFoundError)
+        root_no_ans = _make_bench(tmp_path / "no_ans", _sample_answers(), _sample_facts())
+        (root_no_ans / "benchmark" / "v1" / "dev" / "answers.jsonl").unlink()
+        with pytest.raises(grade.GradeError):
+            grade.score_run(root_no_ans, "dev", resp, tmp_path / "o9", "n", False)
+
+    @pytest.mark.parametrize(
+        "patch",
+        [
+            {"id": ""},
+            {"id": 123},
+            {"status": "maybe"},
+            {"source": "other"},
+            {"type": "unknown"},
+            {"metric": "unknown_metric"},
+            {"date": 20251231},
+            {"date": "2025-13-40"},
+            {"company_ids": "1001"},
+            {"company_ids": ["1001", ""]},
+            {"company_ids": ["1001", 123]},
+            {"value": 5000000},
+            {"company": 123},
+            {"type": "comparison", "value": None, "company": None},
+            {"type": "direct", "value": None},
+            {"type": "calculation", "metric": "current_ratio", "value": None},
+        ],
+    )
+    def test_validate_answer_obj_rejects_malformed_records(self, patch: dict[str, Any]) -> None:
+        base = dict(_sample_answers()[0])
+        base.update(patch)
+        with pytest.raises(grade.GradeError):
+            grade._validate_answer_obj(base, "test-ctx")
+
+    def test_loaders_and_score_run_validation(self, tmp_path: Path) -> None:
+        # _iter_jsonl_dicts: missing file and non-dict line
+        with pytest.raises(grade.GradeError):
+            grade._iter_jsonl_dicts(tmp_path / "does_not_exist.jsonl")
+        non_dict = tmp_path / "non_dict.jsonl"
+        non_dict.write_text("[1, 2]\n", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError):
+            grade._iter_jsonl_dicts(non_dict)
+
+        # _load_answers: empty file and duplicate ID
+        empty_ans = tmp_path / "empty_ans.jsonl"
+        empty_ans.write_text("", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError):
+            grade._load_answers(empty_ans)
+
+        dup_ans = tmp_path / "dup_ans.jsonl"
+        _write_jsonl(dup_ans, [_sample_answers()[0], _sample_answers()[0]])
+        with pytest.raises(grade.GradeError):
+            grade._load_answers(dup_ans)
+
+        # _load_facts: missing, empty, bad header, wrong column count
+        with pytest.raises(grade.GradeError):
+            grade._load_facts(tmp_path / "missing_facts.csv")
+
+        empty_facts = tmp_path / "empty_facts.csv"
+        empty_facts.write_text("", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError):
+            grade._load_facts(empty_facts)
+
+        bad_hdr = tmp_path / "bad_hdr.csv"
+        bad_hdr.write_text("a,b,c,d\n", encoding="utf-8", newline="\n")
+        with pytest.raises(grade.GradeError):
+            grade._load_facts(bad_hdr)
+
+        short_row = tmp_path / "short_row.csv"
+        short_row.write_text(
+            "source,company_id,metric,value\nsec,1,total_assets\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        with pytest.raises(grade.GradeError):
+            grade._load_facts(short_row)
+
+        # _load_responses: unhashable non-string id must raise GradeError (not TypeError)
+        unhashable_resp = tmp_path / "unhashable.jsonl"
+        _write_jsonl(unhashable_resp, [{"id": ["v1-dev-001"], "response": _resp("no_answer")}])
+        with pytest.raises(grade.GradeError):
+            grade._load_responses(unhashable_resp, frozenset({"v1-dev-001"}))
+
+        # score_run: invalid split even when benchmark has files for that split
+        root = _make_bench(tmp_path / "repo", _sample_answers(), _sample_facts())
+        other_ans = root / "benchmark" / "v1" / "other" / "answers.jsonl"
+        _write_jsonl(other_ans, [_sample_answers()[0]])
+        meta_path = root / "benchmark" / "v1" / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["files"]["other/answers.jsonl"] = _sha256_file(other_ans)
+        meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8", newline="\n")
+        valid_resp = tmp_path / "valid_resp.jsonl"
+        _write_jsonl(valid_resp, [])
+        with pytest.raises(grade.GradeError):
+            grade.score_run(root, "other", valid_resp, tmp_path / "o_split", "n", False)
+
+        # score_run: empty and whitespace-only name
+        for bad_name in ("", "   "):
+            with pytest.raises(grade.GradeError):
+                grade.score_run(root, "dev", valid_resp, tmp_path / f"o_name_{len(bad_name)}", bad_name, False)
+
+
+class TestStatisticsAndCompareValidation:
+    @pytest.mark.parametrize("hits,total", [(0, 0), (0, -1), (-1, 10), (11, 10)])
+    def test_wilson_ci95_rejects_invalid_inputs(self, hits: int, total: int) -> None:
+        with pytest.raises(grade.GradeError):
+            grade.wilson_ci95(hits, total)
+
+    def test_wilson_ci95_zero_exact_and_one_hit(self) -> None:
+        # n=3 would drift to ~4.87e-17 without the explicit hits == 0 guard
+        low0, high0 = grade.wilson_ci95(0, 3)
+        assert low0 == 0.0
+        assert 0.0 < high0 < 1.0
+
+        low1, high1 = grade.wilson_ci95(1, 10)
+        assert low1 == pytest.approx(0.01787621309507289, abs=1e-9)
+        assert high1 == pytest.approx(0.4041500267952385, abs=1e-9)
+        assert low1 > 0.0
+        assert low1 < high1 < 1.0
+
+    def test_mcnemar_p_validation_mid_value_and_large_tie(self) -> None:
+        with pytest.raises(grade.GradeError):
+            grade.mcnemar_p(-1, 0)
+        with pytest.raises(grade.GradeError):
+            grade.mcnemar_p(0, -1)
+
+        # 2 * 22 / 64 = 0.6875; catches 3 * tail_num >= denom clamping to 1.0
+        assert grade.mcnemar_p(4, 2) == pytest.approx(44 / 64, abs=1e-12)
+        # Exact tie on large counts (denom > 2^1024) still returns 1.0 cleanly
+        assert grade.mcnemar_p(600, 599) == 1.0
+
+    def _make_dir(
+        self,
+        directory: Path,
+        summary_content: str | dict[str, Any] | None,
+        graded_rows: list[dict[str, Any]] | None,
+    ) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        if summary_content is not None:
+            text = (
+                summary_content
+                if isinstance(summary_content, str)
+                else json.dumps(summary_content) + "\n"
+            )
+            (directory / "summary.json").write_text(text, encoding="utf-8", newline="\n")
+        if graded_rows is not None:
+            _write_jsonl(directory / "graded.jsonl", graded_rows)
+        return directory
+
+    def test_compare_validates_summary_and_graded_inputs(self, tmp_path: Path) -> None:
+        valid_row = [{"id": "q1", "outcome": "correct", "detail": None, "evidence_ok": None}]
+        dir_ok = self._make_dir(
+            tmp_path / "ok", {"name": "Ok", "split": "dev", "hits": 1, "total": 1}, valid_row
+        )
+        # Valid 1-question compare and summary omitting optional "hits" key both succeed
+        dir_no_hits = self._make_dir(
+            tmp_path / "no_hits", {"name": "NoHits", "split": "dev", "total": 1}, valid_row
+        )
+        res = grade.compare_runs(dir_ok, dir_no_hits)
+        assert res.total == 1
+        assert res.hits_a == 1
+        assert res.hits_b == 1
+        assert res.verdict == "No difference can be claimed"
+
+        # Invalid summary.json cases
+        bad_dirs = [
+            self._make_dir(tmp_path / "no_sum", None, valid_row),
+            self._make_dir(tmp_path / "bad_json", "{broken", valid_row),
+            self._make_dir(tmp_path / "list_sum", "[]", valid_row),
+            self._make_dir(tmp_path / "name_int", {"name": 123, "split": "dev", "total": 1}, valid_row),
+            self._make_dir(tmp_path / "name_empty", {"name": "", "split": "dev", "total": 1}, valid_row),
+            self._make_dir(tmp_path / "name_ws", {"name": "   ", "split": "dev", "total": 1}, valid_row),
+            self._make_dir(tmp_path / "bad_split", {"name": "X", "split": "other", "total": 1}, valid_row),
+            self._make_dir(tmp_path / "total_str", {"name": "X", "split": "dev", "total": "1"}, valid_row),
+            self._make_dir(tmp_path / "total_bool", {"name": "X", "split": "dev", "total": True}, valid_row),
+            self._make_dir(tmp_path / "total_zero", {"name": "X", "split": "dev", "total": 0}, []),
+            self._make_dir(tmp_path / "total_neg", {"name": "X", "split": "dev", "total": -1}, []),
+            # Invalid graded.jsonl cases
+            self._make_dir(
+                tmp_path / "qid_int",
+                {"name": "X", "split": "dev", "total": 1},
+                [{"id": 123, "outcome": "correct"}],
+            ),
+            self._make_dir(
+                tmp_path / "qid_empty",
+                {"name": "X", "split": "dev", "total": 1},
+                [{"id": "", "outcome": "correct"}],
+            ),
+            self._make_dir(
+                tmp_path / "bad_outcome",
+                {"name": "X", "split": "dev", "total": 1},
+                [{"id": "q1", "outcome": "bogus"}],
+            ),
+            self._make_dir(
+                tmp_path / "dup_qid",
+                {"name": "X", "split": "dev", "total": 1},
+                [{"id": "q1", "outcome": "correct"}, {"id": "q1", "outcome": "wrong"}],
+            ),
+            self._make_dir(
+                tmp_path / "total_mismatch",
+                {"name": "X", "split": "dev", "total": 2},
+                valid_row,
+            ),
+            self._make_dir(
+                tmp_path / "hits_mismatch",
+                {"name": "X", "split": "dev", "hits": 0, "total": 1},
+                valid_row,
+            ),
+        ]
+        for bad_dir in bad_dirs:
+            with pytest.raises(grade.GradeError):
+                grade.compare_runs(bad_dir, bad_dir)
+
+    def test_compare_exact_hits_stdout_and_strict_alpha_boundary(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        rows_a = [
+            {"id": "q1", "outcome": "correct"},
+            {"id": "q2", "outcome": "correct"},
+            {"id": "q3", "outcome": "wrong"},
+        ]
+        rows_b = [
+            {"id": "q1", "outcome": "correct"},
+            {"id": "q2", "outcome": "wrong"},
+            {"id": "q3", "outcome": "wrong"},
+        ]
+        dir_a = self._make_dir(
+            tmp_path / "ca", {"name": "SysA", "split": "dev", "hits": 2, "total": 3}, rows_a
+        )
+        dir_b = self._make_dir(
+            tmp_path / "cb", {"name": "SysB", "split": "dev", "hits": 1, "total": 3}, rows_b
+        )
+        assert grade.main(["compare", str(dir_a), str(dir_b)]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines == [
+            "Comparison (dev, 3 questions)",
+            "  SysA: 2/3",
+            "  SysB: 1/3",
+            "  only_a: 1",
+            "  only_b: 0",
+            "  p: 1.0000",
+            "No difference can be claimed",
+        ]
+
+        # ADR 0010 J6: strict p < 0.05 (p == 0.05 must NOT claim a winner)
+        monkeypatch.setattr(grade, "mcnemar_p", lambda _a, _b: 0.05)
+        res_boundary = grade.compare_runs(dir_a, dir_b)
+        assert res_boundary.verdict == "No difference can be claimed"
+
+
+class TestCliEntrypoint:
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            [],
+            ["--he"],
+            ["compare", "--he"],
+            ["score", "--responses", "r.jsonl", "--out", "o", "--name", "n"],
+            ["score", "--split", "dev", "--out", "o", "--name", "n"],
+            ["score", "--split", "dev", "--responses", "r.jsonl", "--name", "n"],
+            ["score", "--split", "dev", "--responses", "r.jsonl", "--out", "o"],
+        ],
+    )
+    def test_cli_rejects_missing_required_args_and_abbreviations(self, argv: list[str]) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            grade.main(argv)
+        assert exc_info.value.code != 0
+
+    def test_cli_subprocess_uses_default_root_and_exit_codes(self, tmp_path: Path) -> None:
+        script = Path(grade.__file__).resolve()
+        resp = tmp_path / "empty.jsonl"
+        resp.write_text("", encoding="utf-8", newline="\n")
+        out = tmp_path / "cli_out"
+
+        ok = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(resp),
+                "--out",
+                str(out),
+                "--name",
+                "cli-smoke",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert ok.returncode == 0
+        summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        assert summary["total"] == 40
+        assert summary["outcomes"]["missing"] == 40
+
+        fail = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "score",
+                "--split",
+                "dev",
+                "--responses",
+                str(tmp_path / "missing.jsonl"),
+                "--out",
+                str(tmp_path / "cli_fail"),
+                "--name",
+                "cli-fail",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert fail.returncode == 1
+        assert "FAIL" in fail.stderr

@@ -721,3 +721,226 @@ ids = [
   "af358f147e",  # check_questions_v2.py module: swap order | "financial statement", "10 k" -> "10 k", "financial statement"
   "bf165a5564",  # check_questions_v2.py module: swap order | "10 k", "dfp" -> "dfp", "10 k"
 ]
+
+[[accepted]]
+reason = "Order inside SCALE_SHIFTS, RATIO_COMPONENTS, membership tuples, and argparse choices has no effect on behavior (any(), frozenset, membership checks, and choice validation are order-independent)."
+ids = [
+  "21ecef6c45",  # grade.py module: swap order | -6, -3 -> -3, -6
+  "5cbbd6f351",  # grade.py module: swap order | -3, 3 -> 3, -3
+  "3d8a33d06f",  # grade.py module: swap order | 3, 6 -> 6, 3
+  "245550633c",  # grade.py module: swap order | "current_assets", "current_liabilities" -> "current_liabilities", "current_assets"
+  "fa33d5df0c",  # grade.py module: swap order | "net_income", "total_assets" -> "total_assets", "net_income"
+  "cccd0e682a",  # grade.py module: swap order | "equity", "total_assets" -> "total_assets", "equity"
+  "a06e53995b",  # grade.py module: swap order | "net_income", "revenue" -> "revenue", "net_income"
+  "fe81e44683",  # grade.py parse_response: swap order | "answered", "no_answer" -> "no_answer", "answered"
+  "3b02965e1a",  # grade.py _validate_answer_obj: swap order | "answered", "no_answer" -> "no_answer", "answered"
+  "2f31907e34",  # grade.py _validate_answer_obj: swap order | "direct", "calculation" -> "calculation", "direct"
+  "a7c01827de",  # grade.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
+]
+
+[[accepted]]
+reason = "Order inside ALL_OUTCOMES, ALL_DETAILS, TYPE_ORDER, and SOURCE_ORDER only changes JSON dict key insertion order in summary.json and console summary order; no ADR specifies key ordering."
+ids = [
+  "be9c4902ab",  # grade.py module: swap order | "correct", "wrong" -> "wrong", "correct"
+  "f3f279d02d",  # grade.py module: swap order | "wrong", "missing" -> "missing", "wrong"
+  "72fdbf0400",  # grade.py module: swap order | "missing", "bad_format" -> "bad_format", "missing"
+  "ab94bed8c0",  # grade.py module: swap order | "bad_format", "invented" -> "invented", "bad_format"
+  "ac03e71e6b",  # grade.py module: swap order | "invented", "gave_up" -> "gave_up", "invented"
+  "8387926345",  # grade.py module: swap order | "wrong_field", "other_company" -> "other_company", "wrong_field"
+  "3811141eb4",  # grade.py module: swap order | "other_company", "unknown_company" -> "unknown_company", "other_company"
+  "17db29b50b",  # grade.py module: swap order | "unknown_company", "sign" -> "sign", "unknown_company"
+  "7be72b568e",  # grade.py module: swap order | "sign", "scale" -> "scale", "sign"
+  "676656efc6",  # grade.py module: swap order | "scale", "percent" -> "percent", "scale"
+  "bf15e99281",  # grade.py module: swap order | "percent", "other_metric" -> "other_metric", "percent"
+  "2711246dc1",  # grade.py module: swap order | "other_metric", "other" -> "other", "other_metric"
+  "100864dd13",  # grade.py module: swap order | "direct", "calculation" -> "calculation", "direct"
+  "4f32e30a91",  # grade.py module: swap order | "calculation", "comparison" -> "comparison", "calculation"
+  "b35e4cdbd9",  # grade.py module: swap order | "comparison", "no_answer" -> "no_answer", "comparison"
+  "4ae5a7e131",  # grade.py module: swap order | "sec", "cvm" -> "cvm", "sec"
+]
+
+[[accepted]]
+reason = "FactsMap is a type alias only referenced in postponed annotations (from __future__ import annotations) and never evaluated at runtime."
+ids = [
+  "49a687f03d",  # grade.py module: swap order | tuple[str, str], tuple[tuple[str, Decimal], ...] -> tuple[tuple[str, Decimal], ...], tuple[str, str]
+  "23e3f103e8",  # grade.py module: swap order | tuple[str, Decimal], ... -> ..., tuple[str, Decimal]
+  "4d08d9a1fb",  # grade.py module: swap order | str, Decimal -> Decimal, str
+]
+
+[[accepted]]
+reason = "Decimal headroom margins in _expected_prec_and_exp (+/-1 around 50, 20, and 999_999) still exceed the at most 6-digit shift and 0.0001/0.01 tolerance arithmetic needed, yielding identical results for every finite Decimal."
+ids = [
+  "cd16c1f550",  # grade.py _expected_prec_and_exp: minus one | 50 -> 49
+  "d31751e847",  # grade.py _expected_prec_and_exp: plus one | 50 -> 51
+  "4ab7537d2b",  # grade.py _expected_prec_and_exp: minus one | 20 -> 19
+  "b5fe4045f0",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
+  "76095c866b",  # grade.py _expected_prec_and_exp: minus one | 20 -> 19
+  "3da9554dc7",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
+  "3c4b50f1f9",  # grade.py _expected_prec_and_exp: minus one | 999_999 -> 999998
+  "9f1a03a07f",  # grade.py _expected_prec_and_exp: plus one | 999_999 -> 1000000
+  "fe70e1b566",  # grade.py _expected_prec_and_exp: minus one | 20 -> 19
+  "2166d26741",  # grade.py _expected_prec_and_exp: plus one | 20 -> 21
+]
+
+[[accepted]]
+reason = "Swapping (prec, max_exp) in _expected_prec_and_exp still sets Emax = prec >= adj + 20 > adj + 6 (no overflow) and prec = max_exp >= 999_999 (no financial answer has a million significant digits)."
+ids = [
+  "53169523c5",  # grade.py _expected_prec_and_exp: swap order | prec, max_exp -> max_exp, prec
+]
+
+[[accepted]]
+reason = "Order of exception types inside except tuples has no effect on behavior in Python."
+ids = [
+  "a2110ff259",  # grade.py parse_response: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "51e669f9a7",  # grade.py parse_response: swap order | ValueError, RecursionError -> RecursionError, ValueError
+  "3334bf340b",  # grade.py _load_and_verify_meta: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "8891160076",  # grade.py _iter_jsonl_dicts: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "15324c9b3f",  # grade.py _iter_jsonl_dicts: swap order | ValueError, RecursionError -> RecursionError, ValueError
+  "7ce41d0d2e",  # grade.py _load_summary_header: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
+  "5f60ed0a25",  # grade.py main: swap order | GradeError, OSError -> OSError, GradeError
+]
+
+[[accepted]]
+reason = "No non-string JSON value equals 'answered' or 'no_answer', and tuple membership uses == so unhashable types (list, dict) safely evaluate to False."
+ids = [
+  "e78e327d58",  # grade.py parse_response: drop condition 1 | not isinstance(status, str) or status not in ("answered", "no_answer") -> (status not in ("answered", "no_answer"))
+]
+
+[[accepted]]
+reason = "In benchmark answers, status=='no_answer' only pairs with type=='no_answer', so dropping status=='answered' for comparison/direct/calculation never triggers on valid benchmark answers."
+ids = [
+  "36780a928e",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype == "comparison" and raw_company is None -> (qtype == "comparison") and (raw_company is None)
+  "6cd954e2e9",  # grade.py _validate_answer_obj: drop condition 1 | status == "answered" and qtype in ("direct", "calculation") and value_dec is None -> (qtype in ("direct", "calculation")) and (value_dec is None)
+]
+
+[[accepted]]
+reason = "Another check gives the same result: valid_ids only contains non-empty strings from _validate_answer_obj, so an empty id is still rejected with GradeError by qid not in valid_ids."
+ids = [
+  "53ccce02d9",  # grade.py _load_responses: drop condition 2 | not isinstance(qid, str) or not qid -> (not isinstance(qid, str))
+]
+
+[[accepted]]
+reason = "_is_other_metric_match only runs after grade_one confirmed candidate does not match ans.value, so when facts.csv matches answers.jsonl on ans.metric, _values_match is already False for metric == ans.metric."
+ids = [
+  "2eeb111591",  # grade.py _is_other_metric_match: drop condition 1 | metric == ans.metric or metric not in allowed -> (metric not in allowed)
+]
+
+[[accepted]]
+reason = "_validate_answer_obj already guarantees ans.value is a non-None Decimal for answered direct and calculation records, so the ans.value None guards in _classify_wrong_detail and grade_one are type-narrowing only."
+ids = [
+  "62ba3adc43",  # grade.py _classify_wrong_detail: drop condition 2 | parsed.value is None or ans.value is None -> (parsed.value is None)
+  "1427498996",  # grade.py grade_one: drop condition 2 | parsed.value is not None and ans.value is not None and ... -> (parsed.value is not None) and (...)
+]
+
+[[accepted]]
+reason = "_validate_answer_obj guarantees ans.company is a non-None string for answered comparison records, so None == ans.company is already False."
+ids = [
+  "7beeb8cdca",  # grade.py grade_one: drop condition 1 | parsed.company is not None and parsed.company == ans.company -> (parsed.company == ans.company)
+]
+
+[[accepted]]
+reason = "Every first component (comp_a) in RATIO_COMPONENTS (current_assets, net_income, equity) exists in DIRECT_ACCOUNTS for both sec and cvm, so comp_a not in accounts is unreachable."
+ids = [
+  "2d01632f4d",  # grade.py required_evidence: drop condition 1 | comp_a not in accounts or comp_b not in accounts -> (comp_b not in accounts)
+]
+
+[[accepted]]
+reason = "score_run has already verified and read root/benchmark/v1, so root always exists and creating root/results never needs parents=True."
+ids = [
+  "da89541f99",  # grade.py _append_exam_run: flip | True -> False
+]
+
+[[accepted]]
+reason = "Another check gives the same result: score_run already refuses an existing out_dir with GradeError before calling _write_score_outputs."
+ids = [
+  "daa14d4f80",  # grade.py _write_score_outputs: flip | False -> True
+]
+
+[[accepted]]
+reason = "For any str name, not name implies not name.strip(), so dropping not name rejects empty and whitespace-only names identically."
+ids = [
+  "8b9330f81b",  # grade.py score_run: drop condition 1 | not name or not name.strip() -> (not name.strip())
+]
+
+[[accepted]]
+reason = "Mathematically identical in mcnemar_p: for n == 0 or n == 1, 2 * tail_num >= denom already returns 1.0."
+ids = [
+  "030b73f7bf",  # grade.py mcnemar_p: always false | n == 0 -> False
+  "c6bb77dbfd",  # grade.py mcnemar_p: plus one | 0 -> 1
+]
+
+[[accepted]]
+reason = "Mathematically identical in mcnemar_p: math.comb(n, n + 1) is always 0 in Python for n >= 0."
+ids = [
+  "7567ddeb9f",  # grade.py mcnemar_p: plus one | 1 -> 2
+]
+
+[[accepted]]
+reason = "Mathematically and computationally identical in Python: when 2 * tail_num == denom, arbitrary-precision integer true division (2 * tail_num) / denom returns exact 1.0 without overflowing."
+ids = [
+  "45e8464eec",  # grade.py mcnemar_p: comparison | >= -> >
+]
+
+[[accepted]]
+reason = "Mathematically identical in compare_runs: this branch only runs when p_val < 0.05, whereas only_a == only_b always gives mcnemar_p == 1.0."
+ids = [
+  "8de75eedb1",  # grade.py compare_runs: comparison | > -> >=
+]
+
+[[accepted]]
+reason = "Dropping sorted(out_a.keys()) in compare_runs only changes iteration order for len() and integer sums (hits_a, hits_b, only_a, only_b), which are order-independent."
+ids = [
+  "e09c24ee35",  # grade.py compare_runs: drop sorted() | sorted(out_a.keys()) -> (out_a.keys())
+]
+
+[[accepted]]
+reason = "Python codec lookup normalizes 'utf-8~' to utf_8, producing identical UTF-8 file I/O."
+ids = [
+  "e69fe4f0a9",  # grade.py _load_and_verify_meta: other text | "utf-8" -> 'utf-8~'
+  "4559131cb7",  # grade.py _iter_jsonl_dicts: other text | "utf-8" -> 'utf-8~'
+  "3981e90e72",  # grade.py _load_facts: other text | "utf-8" -> 'utf-8~'
+  "0e1bd723af",  # grade.py _write_jsonl: other text | "utf-8" -> 'utf-8~'
+  "4c836189af",  # grade.py _append_exam_run: other text | "utf-8" -> 'utf-8~'
+  "e3dda7a131",  # grade.py _write_score_outputs: other text | "utf-8" -> 'utf-8~'
+  "97fe95db1a",  # grade.py _load_summary_header: other text | "utf-8" -> 'utf-8~'
+]
+
+[[accepted]]
+reason = "Only changes the line number reported inside GradeError messages; validation behavior is unchanged."
+ids = [
+  "3dbc5e4369",  # grade.py _iter_jsonl_dicts: minus one | 1 -> 0
+  "4dab8ccc97",  # grade.py _iter_jsonl_dicts: plus one | 1 -> 2
+  "8a12087c65",  # grade.py _load_facts: minus one | 2 -> 1
+  "08d20b6ace",  # grade.py _load_facts: plus one | 2 -> 3
+]
+
+[[accepted]]
+reason = "JSON pretty-print indent width in summary.json (1 vs 2 vs 3) produces semantically identical JSON and has no written rule."
+ids = [
+  "a6ed059c38",  # grade.py _write_score_outputs: minus one | 2 -> 1
+  "c79f56cfed",  # grade.py _write_score_outputs: plus one | 2 -> 3
+]
+
+[[accepted]]
+reason = "Argparse CLI description and help strings in grade.py have no written rule and do not affect grading or comparison behavior."
+ids = [
+  "957c45cf55",  # grade.py _build_parser: other text | "Grade benchmark v1 responses and compare two graded runs." -> 'Grade benchmark v1 responses and compare two graded runs.~'
+  "0d331500d0",  # grade.py _build_parser: other text | "Grade a JSONL file of responses." -> 'Grade a JSONL file of responses.~'
+  "caaccd7630",  # grade.py _build_parser: other text | "Input JSONL responses file" -> 'Input JSONL responses file~'
+  "d6f50601b4",  # grade.py _build_parser: other text | "Output directory (must not exist)" -> 'Output directory (must not exist)~'
+  "75bb52deb0",  # grade.py _build_parser: other text | "System or run name" -> 'System or run name~'
+  "135e7515cb",  # grade.py _build_parser: other text | "Required to grade the exam split" -> 'Required to grade the exam split~'
+  "b98cefe26e",  # grade.py _build_parser: other text | "Compare two graded output directories." -> 'Compare two graded output directories.~'
+  "459052148b",  # grade.py _build_parser: other text | "First graded directory" -> 'First graded directory~'
+  "6ca04c4ba7",  # grade.py _build_parser: other text | "Second graded directory" -> 'Second graded directory~'
+]
+
+[[accepted]]
+reason = "Only configures console stdout encoding for display in grade.py main(); does not change output files, scores, or exit codes."
+ids = [
+  "c1d0971cd3",  # grade.py main: always false | hasattr(sys.stdout, "reconfigure") -> False
+  "cbf5c5e6b8",  # grade.py main: always true | hasattr(sys.stdout, "reconfigure") -> True
+  "a40e4ee086",  # grade.py main: other text | "reconfigure" -> 'reconfigure~'
+  "1fb5c1154f",  # grade.py main: delete statement | sys.stdout.reconfigure(encoding="utf-8") -> pass
+  "c158eb8cb5",  # grade.py main: other text | "utf-8" -> 'utf-8~'
+]
