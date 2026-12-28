@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import csv
+import ctypes
 import datetime as dt
 import hashlib
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -4701,3 +4703,323 @@ class TestP30ForbiddenOutPaths:
             == 0
         )
         assert (root / "results" / "dos" / "summary.json").is_file()
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    @pytest.mark.parametrize(
+        "rel_out",
+        [
+            "results.",
+            "results ",
+            "results...",
+            "results. .",
+            "results./",
+            "results/...",
+            "results./exam_runs.jsonl",
+            "results/exam_runs.jsonl.",
+            "results/exam_runs.jsonl ",
+            "results/exam_runs.jsonl./x",
+            "results/exam_runs.jsonl /x",
+            "results::$INDEX_ALLOCATION",
+            "results/exam_runs.jsonl::$DATA",
+            "results:algo",
+            "results/exam_runs.jsonl:algo/x",
+        ],
+    )
+    def test_refuses_windows_dots_spaces_and_ntfs_streams(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        split: str,
+        rel_out: str,
+    ) -> None:
+        empty_root = tmp_path / "empty_repo"
+        empty_root.mkdir()
+        monkeypatch.chdir(empty_root)
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=empty_root,
+                split=split,
+                responses_path=empty_root / "missing.jsonl",
+                out_dir=Path(rel_out),
+                name="win-empty",
+                confirm_exam=(split == "exam"),
+            )
+        assert list(empty_root.iterdir()) == []
+
+        answers = _sample_answers()
+        valid_root = _make_bench(tmp_path / "valid_repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+        monkeypatch.chdir(valid_root)
+
+        # Before results/ exists: GradeError, no results/ created, no exam_runs.jsonl
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=Path(rel_out),
+                name="win-fresh",
+                confirm_exam=(split == "exam"),
+            )
+        assert not (valid_root / "results").exists()
+
+        # After results/ and exam_runs.jsonl exist: GradeError, log and dir unchanged
+        grade.score_run(
+            root=valid_root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=valid_root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        exam_log = valid_root / "results" / "exam_runs.jsonl"
+        orig_log = exam_log.read_bytes()
+        orig_entries = sorted(p.name for p in (valid_root / "results").iterdir())
+
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=Path(rel_out),
+                name="win-existing",
+                confirm_exam=(split == "exam"),
+            )
+        assert exam_log.read_bytes() == orig_log
+        assert sorted(p.name for p in (valid_root / "results").iterdir()) == orig_entries
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            "ext_results",
+            "ext_log",
+            "ext_log_sub",
+            "dev_results",
+            "unc_localhost_results",
+            "unc_localhost_upper_log",
+            "unc_loopback_results",
+            "unc_hostname_results",
+            "ext_unc_localhost_results",
+            "unc_localhost_log_sub",
+        ],
+    )
+    def test_refuses_windows_extended_and_local_admin_share_prefixes(
+        self,
+        tmp_path: Path,
+        split: str,
+        kind: str,
+    ) -> None:
+        if os.name != "nt":
+            pytest.skip("Windows path prefixes only apply on Windows")
+
+        answers = _sample_answers()
+        valid_root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+
+        resolved_root = valid_root.resolve()
+        drive = resolved_root.drive  # e.g. "C:"
+        rest = str(resolved_root)[len(drive) :]  # e.g. "\Users\..."
+        letter = drive[0]
+        host_lower = socket.gethostname().lower()
+
+        paths_by_kind = {
+            "ext_results": f"\\\\?\\{resolved_root}\\results",
+            "ext_log": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl",
+            "ext_log_sub": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl\\sub",
+            "dev_results": f"\\\\.\\{resolved_root}\\results",
+            "unc_localhost_results": f"\\\\localhost\\{letter}${rest}\\results",
+            "unc_localhost_upper_log": f"\\\\LOCALHOST\\{letter}${rest}\\results\\exam_runs.jsonl",
+            "unc_loopback_results": f"\\\\127.0.0.1\\{letter}${rest}\\results",
+            "unc_hostname_results": f"\\\\{host_lower}\\{letter}${rest}\\results",
+            "ext_unc_localhost_results": f"\\\\?\\UNC\\localhost\\{letter}${rest}\\results",
+            "unc_localhost_log_sub": f"\\\\localhost\\{letter}${rest}\\results\\exam_runs.jsonl\\sub",
+        }
+        target = Path(paths_by_kind[kind])
+
+        # Before results/ exists
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=target,
+                name="prefix-fresh",
+                confirm_exam=(split == "exam"),
+            )
+        assert not (valid_root / "results").exists()
+
+        # After results/ and exam_runs.jsonl exist
+        grade.score_run(
+            root=valid_root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=valid_root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        exam_log = valid_root / "results" / "exam_runs.jsonl"
+        orig_log = exam_log.read_bytes()
+
+        with pytest.raises(grade.GradeError, match="results|exam_runs"):
+            grade.score_run(
+                root=valid_root,
+                split=split,
+                responses_path=resp_path,
+                out_dir=target,
+                name="prefix-existing",
+                confirm_exam=(split == "exam"),
+            )
+        assert exam_log.read_bytes() == orig_log
+
+        # Non-local UNC shares must not be rewritten to local drive letters
+        remote_unc = r"\\otherhost\C$\some\results"
+        assert grade._normalize_windows_prefix(remote_unc) == remote_unc
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_refuses_live_localhost_c_dollar_share_when_available(
+        self, tmp_path: Path, split: str
+    ) -> None:
+        if os.name != "nt":
+            pytest.skip("Windows administrative shares only exist on Windows")
+
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+
+        grade.score_run(
+            root=root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        resolved_root = root.resolve()
+        drive = resolved_root.drive
+        rest = str(resolved_root)[len(drive) :]
+        unc_results = Path(f"\\\\localhost\\{drive[0]}${rest}\\results")
+        if not unc_results.exists():
+            pytest.skip(f"{drive[0]}$ administrative share is not accessible on this host")
+
+        exam_log = root / "results" / "exam_runs.jsonl"
+        orig_log = exam_log.read_bytes()
+        for target in (unc_results, unc_results / "exam_runs.jsonl"):
+            with pytest.raises(grade.GradeError, match="results|exam_runs"):
+                grade.score_run(
+                    root=root,
+                    split=split,
+                    responses_path=resp_path,
+                    out_dir=target,
+                    name="live-c-dollar",
+                    confirm_exam=(split == "exam"),
+                )
+        assert exam_log.read_bytes() == orig_log
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_refuses_short_name_of_existing_exam_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: str
+    ) -> None:
+        if os.name != "nt":
+            pytest.skip("Windows 8.3 short names only exist on Windows")
+
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+        grade.score_run(
+            root=root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        exam_log = root / "results" / "exam_runs.jsonl"
+        buf = ctypes.create_unicode_buffer(1024)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(exam_log), buf, len(buf))
+        if length == 0:
+            pytest.skip("GetShortPathNameW failed on this host")
+        short_name = Path(buf.value).name
+        if short_name.casefold() == "exam_runs.jsonl":
+            pytest.skip("8.3 short names are disabled on this volume")
+
+        orig_log = exam_log.read_bytes()
+        orig_entries = sorted(p.name for p in (root / "results").iterdir())
+        monkeypatch.chdir(root)
+
+        for target in (
+            Path("results") / short_name,
+            Path("results") / short_name / "sub",
+            Path(f"results/{short_name}:algo"),
+            Path(f"\\\\?\\{root.resolve()}\\results\\{short_name}"),
+        ):
+            with pytest.raises(grade.GradeError, match="results|exam_runs"):
+                grade.score_run(
+                    root=root,
+                    split=split,
+                    responses_path=resp_path,
+                    out_dir=target,
+                    name="short-name",
+                    confirm_exam=(split == "exam"),
+                )
+        assert exam_log.read_bytes() == orig_log
+        assert sorted(p.name for p in (root / "results").iterdir()) == orig_entries
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    @pytest.mark.parametrize(
+        "rel_out",
+        [
+            "results/uno",
+            "results/a/b",
+            "results/exam_runs",
+            "results/exam_runs.jsonl2",
+            "results/exam_runs.jsonl.bak",
+            "outside_dir",
+            "sub/results",
+            "results~",
+        ],
+    )
+    def test_allowed_out_paths_work_in_both_splits(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        split: str,
+        rel_out: str,
+    ) -> None:
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+        monkeypatch.chdir(root)
+
+        argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(resp_path),
+            "--out",
+            rel_out,
+            "--name",
+            "allowed-ok",
+        ]
+        if split == "exam":
+            argv.append("--confirm-exam")
+        assert grade.main(argv, root=root) == 0
+        out_path = root / rel_out
+        assert (out_path / "summary.json").is_file()
+        assert (out_path / "graded.jsonl").is_file()
+        assert (root / "results" / "exam_runs.jsonl").is_file() == (split == "exam")
+
+    def test_write_score_outputs_refuses_existing_directory(self, tmp_path: Path) -> None:
+        existing = tmp_path / "already_there"
+        existing.mkdir()
+        sentinel = existing / "summary.json"
+        sentinel.write_text("KEEP\n", encoding="utf-8", newline="\n")
+        with pytest.raises(FileExistsError):
+            grade._write_score_outputs(existing, [], {"hits": 0})
+        assert sentinel.read_text(encoding="utf-8") == "KEEP\n"

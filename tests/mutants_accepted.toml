@@ -873,12 +873,6 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Another check gives the same result: _validate_out_dir already refuses any existing out_dir and any path targeting results/ or exam_runs.jsonl before _append_exam_run or _write_score_outputs runs."
-ids = [
-  "daa14d4f80",  # grade.py _write_score_outputs: flip | False -> True
-]
-
-[[accepted]]
 reason = "For any str name, not name implies not name.strip(), so dropping not name rejects empty and whitespace-only names identically."
 ids = [
   "8b9330f81b",  # grade.py score_run: drop condition 1 | not name or not name.strip() -> (not name.strip())

@@ -1,9 +1,9 @@
 """Rule-based non-AI baselines (floor and lexical) for ops-agent-bench (ADR 0012).
 
 Usage:
-    .venv\\Scripts\\python.exe scripts/baseline.py --system floor --split dev --store build/store.duckdb --out build/baseline/floor-dev.jsonl
-    .venv\\Scripts\\python.exe scripts/baseline.py --system lexical --split dev --store build/store.duckdb --out build/baseline/lexical-dev.jsonl
-    .venv\\Scripts\\python.exe scripts/baseline.py --system lexical --no-glossary --split dev --store build/store.duckdb --out build/baseline/lexical-no-glossary-dev.jsonl
+    .venv\\Scripts\\python.exe scripts/baseline.py [--benchmark v1|v2] --system floor --split dev --store build/store.duckdb --out build/baseline/floor-dev.jsonl
+    .venv\\Scripts\\python.exe scripts/baseline.py [--benchmark v1|v2] --system lexical --split dev --store build/store.duckdb --out build/baseline/lexical-dev.jsonl
+    .venv\\Scripts\\python.exe scripts/baseline.py [--benchmark v1|v2] --system lexical --no-glossary --split dev --store build/store.duckdb --out build/baseline/lexical-no-glossary-dev.jsonl
 """
 from __future__ import annotations
 

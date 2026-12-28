@@ -1,7 +1,7 @@
 """Tool-calling agent loop with full event logging and resume support (ADR 0013).
 
 Usage:
-    .venv\\Scripts\\python.exe scripts/agent.py run --model no-answer --split dev --store build/store.duckdb --name NAME [--limit N] [--resume] [--confirm-exam]
+    .venv\\Scripts\\python.exe scripts/agent.py run [--benchmark v1|v2] --model no-answer --split dev --store build/store.duckdb --name NAME [--limit N] [--resume] [--confirm-exam]
 """
 from __future__ import annotations
 

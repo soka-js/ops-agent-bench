@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import re
+import socket
 import sys
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation, localcontext
@@ -32,6 +33,9 @@ PERCENT_TOLERANCE = Decimal("0.01")
 MCNEMAR_ALPHA = 0.05
 
 VALUE_PATTERN = re.compile(r"\A-?[0-9]+(?:\.[0-9]+)?\Z")
+_WIN_UNC_PREFIX_RE = re.compile(r"^[/\\]{2}[?.][/\\]UNC[/\\]", re.IGNORECASE)
+_WIN_DEVICE_DRIVE_RE = re.compile(r"^[/\\]{2}[?.][/\\]([A-Za-z]:(?:[/\\]|$))")
+_WIN_ADMIN_SHARE_RE = re.compile(r"^[/\\]{2}([^/\\]+)[/\\]([A-Za-z])\$[/\\](.*)$")
 RESPONSE_KEYS: frozenset[str] = frozenset({"status", "value", "company", "evidence"})
 EVIDENCE_KEYS: frozenset[str] = frozenset({"source", "account", "period"})
 RESPONSE_ROW_KEYS: frozenset[str] = frozenset({"id", "response"})
@@ -961,15 +965,40 @@ def _write_score_outputs(
     )
 
 
+def _local_hostnames() -> frozenset[str]:
+    return frozenset({"localhost", "127.0.0.1", socket.gethostname().casefold()})
+
+
+def _normalize_windows_prefix(raw: str) -> str:
+    text = _WIN_UNC_PREFIX_RE.sub(r"\\\\", raw)
+    text = _WIN_DEVICE_DRIVE_RE.sub(r"\1", text)
+    m = _WIN_ADMIN_SHARE_RE.match(text)
+    if m is not None and m.group(1).casefold() in _local_hostnames():
+        drive, rest = m.group(2), m.group(3)
+        return f"{drive}:\\{rest}"
+    return text
+
+
+def _strip_win_component(part: str) -> str:
+    return part.partition(":")[0].rstrip(". ")
+
+
+def _canonical_path(path: Path) -> Path:
+    unwrapped = Path(_normalize_windows_prefix(str(path)))
+    resolved = unwrapped.resolve()
+    cleaned_parts = [p for raw in resolved.parts[1:] if (p := _strip_win_component(raw))]
+    return Path(resolved.anchor).joinpath(*cleaned_parts).resolve()
+
+
 def _validate_out_dir(root: Path, out_dir: Path) -> None:
-    resolved_out = out_dir.resolve()
-    results_dir = (root / "results").resolve()
+    canonical_out = _canonical_path(out_dir)
+    results_dir = _canonical_path(root / "results")
     exam_log = results_dir / "exam_runs.jsonl"
-    if resolved_out == results_dir or resolved_out.is_relative_to(exam_log):
+    if canonical_out == results_dir or canonical_out.is_relative_to(exam_log):
         raise GradeError(
             f"refusing --out {out_dir}: cannot target results/ or exam_runs.jsonl"
         )
-    if out_dir.exists():
+    if canonical_out.exists():
         raise GradeError(f"output directory already exists: {out_dir}")
 
 
