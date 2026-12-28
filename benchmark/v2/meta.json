@@ -1,0 +1,21 @@
+{
+  "version": "v2",
+  "seed": "664df6c0bac13a474bb92d28aeb652d94189f6c8d0148b7518652cc76f736122",
+  "inputs": {
+    "companies.csv": "fb95f2d55aaea0556eadf2c3474dbcd34b9339a33d1a7bd8ce8ef29e0113d0b2",
+    "facts.csv": "3de70f5f441ae711aaf74ac2f96d059bf9ba125b2c3f99648c722ca47f5c0266",
+    "restated.csv": "dae96c6254c5b493f7038fa85bf93e3fc60f657011ebaf7fdc21e0d113b6d680"
+  },
+  "files": {
+    "exam/questions.jsonl": "db54a3f7e20d1162b57305cbc4d74726519a7ba1ea28c8cba1856c53c917e972",
+    "exam/answers.jsonl": "0df88279e346c9a9630a73a7724cadd68e522fdee33972c6f1309c7604ef840d",
+    "exam/specs.jsonl": "325423a1f428287788fd74eee8d0a78718fc99541d73dc163719b877f42ae631",
+    "exam/briefs.jsonl": "ea7221a321ab3b71f42900bd6ad70ab253618d8eef5d34d48eb3d4718558bd62",
+    "exam/history.jsonl": "527a42e356a186add50495a9786ac933bed0cc0b245d2be466b15858530f317f",
+    "dev/questions.jsonl": "7d248eca72caee307700c38803840931388a494028cb8a3baa14df0633dde825",
+    "dev/answers.jsonl": "668811d87d25057c44219d125619737cb9de34db5a439b9722c2ec8160ffa896",
+    "dev/specs.jsonl": "8c6bc21bf2751cc69afc4059c86c676ccf220188c48b9eb14937439eaffe9487",
+    "dev/briefs.jsonl": "d6f56fd15caf980bd8005a2f9f0f301633c48272e9732e4f13cd1c457569b017",
+    "dev/history.jsonl": "d56e41e6681f98a1cf61446c6f07784f651d9da01328dde20cd6032f6e654fbf"
+  }
+}
