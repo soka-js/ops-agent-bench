@@ -180,3 +180,37 @@ Las encontró Claude Code con preguntas inventadas para hacerla fallar, antes de
   nombre, contesta con la otra. En el almacén hay 6.472 nombres, uno solo pasa de 50, y la empresa pedida siempre sale.
 - **Una razón de 1e24 o más** se cae al redondear, con `InvalidOperation`. La mayor posible entre dos cifras de un mismo informe es 3,4e16.
 - **Por qué no detiene:** ningún dato de hoy lo provoca. Hay que volver a medirlo si cambia el almacén.
+
+## Conector del modelo local
+
+### P41. Dos cosas que un modelo puede escribir y que todavía paran la corrida
+- **Una herramienta sin nombre:** `"name": ""` o `null` da `ModelError: tool_call missing function name`. Con temperatura 0, lo más probable es que al
+  retomar vuelva a parar en la misma pregunta.
+- **Argumentos como objeto, no como texto, con más de 9.500 niveles:** `_stringify_invalid_args` se cae con `RecursionError`, y sale una traza.
+- **Por qué no detiene:** la corrida se para y se ve, no da una respuesta falsa. Magnitude 0.3.34 manda los argumentos como texto, y así el mismo
+  anidamiento queda en `invalid_arguments`. En las 472 llamadas de Qwen4 y las 46 de Qwen3.8 de la tarea 28 no salió ningún nombre vacío.
+
+### P42. Un fallo del servidor que se parezca a "no cabe en el contexto"
+- **Caso:** un 400 con `requested context size exceeds available VRAM` se tomaría por contexto lleno, y esa pregunta quedaría sin respuesta en vez de
+  parar la corrida. El mensaje es inventado; el de Magnitude trae `context_length_exceeded`.
+- **Por qué no detiene:** no se ha visto. En una corrida se nota: el evento `context_full` guarda el texto del servidor. Hay que leerlos todos antes de
+  dar por buena una corrida del examen.
+
+### P43. `run.json` guarda la huella de un solo archivo de pesos
+- **Dónde:** `--weights`. Los dos modelos de este PC se reparten en varios archivos, y uno de ellos solo acelera la escritura. K4 (ADR 0018) habla de "el
+  archivo de pesos".
+- **Caso:** si cambia otro de sus archivos y no el que se pasó, la corrida se retoma como si nada.
+- **Por qué no detiene:** nadie actualiza los modelos en medio de una corrida, y las huellas de todos los archivos están en el log de la tarea 28.
+  Conviene decidirlo antes del examen.
+
+### P44. La versión del servidor se escribe a mano
+- **Dónde:** `--server`. Nada la compara con la versión que de verdad está corriendo.
+- **Caso:** Magnitude 0.3.58 ya está bajada en este PC y se instala al reiniciar el programa. Si eso pasa en medio de una corrida, `run.json` sigue
+  diciendo 0.3.34 y se retoma, contra K4.
+- **Por qué no detiene:** en la tarea 28 se miró la versión antes y después de cada corrida, y fue 0.3.34 siempre. En el examen hay que hacer lo mismo o
+  arreglarlo antes.
+
+### P45. Un paso que no termina en 900 segundos
+- **Caso:** Qwen3.8, `v2-dev-008`, paso 5. Agotó el tiempo tres veces y a la cuarta el servidor se quedó sin memoria. K7 no dice si eso es un fallo del
+  modelo o del servidor. Hoy cuenta como del servidor: gasta hasta una hora, para la corrida y, con temperatura 0, al retomar puede repetirse.
+- **Por qué no detiene:** con Qwen4 el paso más largo de las 40 duró 104 segundos y no hubo ningún reintento.
