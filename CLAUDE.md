@@ -83,7 +83,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
       `download --confirm` y `verify` pasen con ambas fuentes. Cerrada el 2026-12-23.
 - [x] 1. Banco de pruebas pre-registrado (preguntas, respuestas exactas, criterio de acierto). `v1` cerrado el
       2026-12-24 y `v2` el 2026-12-28.
-- [ ] 2. Línea base sin IA.
+- [x] 2. Línea base sin IA. Cerrada el 2026-12-28 con `lexical_v2`.
 - [ ] 3. Agente con registro de cada ejecución.
 - [ ] 4. Evaluación del agente contra la línea base.
 - [ ] 5. Publicación (README, resultados, demo).
@@ -106,7 +106,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - **Almacén y herramientas** en `main`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
 - **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
-  las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)).
+  las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)). Para `v2` está `scripts/lexical_v2.py`, en la rama `linea-base-v2`: acierta 19 de
+  las 20 que no vio quien la ajustó, y quedó congelada ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)).
 - **Ciclo del agente** en `main`: `scripts/agent.py`, con un modelo simulado
   ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)).
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.

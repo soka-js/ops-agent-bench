@@ -53,7 +53,25 @@ V8 permitía ajustar `lexical` con las 60. Medirla con las mismas preguntas con 
 - El examen queda en GitHub, en un repositorio que solo ve SOKA.
 
 ## Resultado
-Pendiente. Lo llena la tarea 26, con la huella de los dos archivos de `lexical_v2`.
+Medido el 2026-12-28 con las 60 de ajuste de `v2`, una sola vez, en el commit `2ebfa60`. Los rangos son al 95 % (Wilson).
+
+| | Preguntas | Aciertos | De las que tienen respuesta | `usual` | `other_name` | `described` |
+|---|---|---|---|---|---|---|
+| `lexical`, sin ajustar | 20 reservadas | 5 de 20, 11,2 a 46,9 % | 0 de 15, 0 a 20,4 % | 2 de 7 | 1 de 6 | 2 de 7 |
+| **`lexical_v2`** | 20 reservadas | **19 de 20, 76,4 a 99,1 %** | 14 de 15, 70,2 a 98,8 % | 7 de 7 | 6 de 6 | 6 de 7 |
+| `lexical_v2` sin glosario | 20 reservadas | 13 de 20, 43,3 a 81,9 % | 8 de 15, 30,1 a 75,2 % | 6 de 7 | 4 de 6 | 3 de 7 |
+| `lexical`, sin ajustar | 40 de ajuste | 9 de 40, 12,3 a 37,5 % | 0 de 31, 0 a 11 % | 3 de 13 | 3 de 14 | 3 de 13 |
+| **`lexical_v2`** | 40 de ajuste | 40 de 40, 91,2 a 100 % | 31 de 31, 89 a 100 % | 13 de 13 | 14 de 14 | 13 de 13 |
+| `lexical_v2` sin glosario | 40 de ajuste | 20 de 40, 35,2 a 64,8 % | 11 de 31, 21,1 a 53,1 % | 7 de 13 | 7 de 14 | 6 de 13 |
+| `lexical`, sin ajustar | las 60 | 14 de 60, 14,4 a 35,4 % | 0 de 46, 0 a 7,7 % | 5 de 20 | 4 de 20 | 5 de 20 |
+| **`lexical_v2`** | las 60 | 59 de 60, 91,1 a 99,7 % | 45 de 46, 88,7 a 99,6 % | 20 de 20 | 20 de 20 | 19 de 20 |
+| `lexical_v2` sin glosario | las 60 | 33 de 60, 42,5 a 66,9 % | 19 de 46, 28,3 a 55,7 % | 13 de 20 | 11 de 20 | 9 de 20 |
+
+- Se usaron los dos ajustes que permite A5, y el arreglo de la caída. Después `lexical_v2` no cambia: `tests/test_lexical_v2_frozen.py` fija las huellas.
+- En las 60 no hubo caídas. `lexical_v2` contestó algo equivocado una vez, en las 20; sin ajustar, `lexical` contesta siempre "no se puede".
+- Acertó las 40 con que se ajustó, así que las 20 son las que dicen cuánto entiende. Son pocas: el rango va de 76,4 a 99,1 %.
+- `scripts/lexical_v2.py`: `ec5590e6ea86cabd703792d4fdf216e922bc73d2d18ec26bb98bb16e20eaa3bf`
+- `config/lexical_v2.toml`: `7e4c0151191ab2588b1bfe8fad91f0ea89eae43d766546b5ba7e5f7c6fdc0330`
 
 ## Estado
 aprobada 2026-12-28, y A5 completada ese mismo día, antes de medir las 20. SOKA eligió A5 y A9 entre las opciones de la revisión de la tarea 25. El resto lo aprueba al pedir la tarea 26, antes de
