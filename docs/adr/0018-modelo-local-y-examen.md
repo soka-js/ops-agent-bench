@@ -44,5 +44,17 @@ Lo gratis, revisado ese día:
 - Temperatura 0 y semilla fija no aseguran la misma respuesta siempre: el servidor puede cambiar el orden de las cuentas.
 - Cuando se publique, el examen queda usado y a la vista. Medir una versión ajustada después necesita preguntas nuevas.
 
+## Resultado
+Medido el 2026-12-29 con las 40 de ajuste, una corrida, en el commit `34374e8`, con Magnitude 0.3.34. Los dos modelos instalados son de Alibaba.
+
+| Modelo | Aciertos | Mediana por pregunta | Las 300 a ese ritmo |
+|---|---|---|---|
+| **`Qwen4-35B-A3B`, IQ2_S** | **37 de 40**, 80,1 a 97,4 % (Wilson 95 %) | 77 segundos | 6,7 horas |
+| `Qwen3.8-Flash-Next`, Q2_0 | 3 de 3; no terminó las primeras 5 | 283 segundos | 99 horas o más |
+
+- **Por K6 va `Qwen4-35B-A3B`:** es el único que contestó las 40. El otro pesa 67,3 GB y este PC tiene 48 GB de memoria.
+- Sus tres fallos son de forma: en dos agregó texto después del JSON y en uno dio la cifra en vez de la empresa.
+- Con temperatura 0, la misma pregunta dos veces dio la misma respuesta en 3 de 4.
+
 ## Estado
 aprobada 2026-12-29. SOKA decidió K1, K2, K8 y que no se bajen modelos (K5). El resto lo aprueba al pedir la tarea 28.

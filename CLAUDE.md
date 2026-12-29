@@ -108,8 +108,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
   las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)). Para `v2` está `scripts/lexical_v2.py`: acierta 19 de
   las 20 que no vio quien la ajustó, y quedó congelada ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)).
-- **Ciclo del agente** en `main`: `scripts/agent.py`, con un modelo simulado
-  ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)).
+- **Agente** en `main`: `scripts/agent.py` ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)) y `scripts/local_model.py`, que habla con un modelo abierto en
+  este PC, con Magnitude, sin costo ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)). Va `Qwen4-35B-A3B`: acierta 37 de las 40 de ajuste.
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
@@ -122,7 +122,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-El agente con un modelo de verdad ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)), en la rama `agente-local` (tarea 28): un modelo abierto en este PC,
-con Magnitude, sin gastar dinero ni bajar otros. Se conecta y los que ya están instalados contestan las 40 de ajuste. Después, SOKA aprueba el examen. Las
-20 reservadas se miden una sola vez por sistema y no se le muestran a quien ajusta. Ningún examen se corre sin el sí de SOKA. Nadie que ajuste el
-agente o la línea base lee el examen de `v1` ni el de `v2`.
+Un aviso de formato y las huellas de todos los archivos del modelo ([ADR 0019](docs/adr/0019-formato-y-huellas.md)), en la rama `agente-local` (tarea 29), y
+las 40 de ajuste otra vez con `Qwen4-35B-A3B`. Es el primero de los dos ajustes del agente. Después, SOKA decide si usa el segundo, se miden las 20
+reservadas una sola vez y aprueba el examen. Las 20 no se le muestran a quien ajusta. Ningún examen se corre sin el sí de SOKA. Nadie que ajuste el agente o
+la línea base lee el examen de `v1` ni el de `v2`.
