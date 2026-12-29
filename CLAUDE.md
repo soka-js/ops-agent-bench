@@ -88,10 +88,10 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - [ ] 4. Evaluación del agente contra la línea base.
 - [ ] 5. Publicación (README, resultados, demo).
 
-## Estado (2026-12-28)
+## Estado (2026-12-29)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- `main` tiene todo lo aprobado. **Falta hacer la copia** en un repositorio privado de GitHub (ADR 0017, A9). Cuando exista, al cerrar una
+- `main` tiene todo lo aprobado. Hay una copia en un repositorio **privado** de GitHub, `soka-js/ops-agent-bench` (ADR 0017, A9): al cerrar una
   tarea se suben `main` y la rama de trabajo. Nunca `--force`, y no se hace público sin el sí de SOKA.
 - Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md),
   [ADR 0008](docs/adr/0008-especificacion-del-banco.md) y
@@ -106,7 +106,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - **Almacén y herramientas** en `main`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
 - **Línea base** en `main`: `scripts/baseline.py`. Acierta 40 de 40 en ajuste, pero solo con la redacción de
-  las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)). Para `v2` está `scripts/lexical_v2.py`, en la rama `linea-base-v2`: acierta 19 de
+  las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)). Para `v2` está `scripts/lexical_v2.py`: acierta 19 de
   las 20 que no vio quien la ajustó, y quedó congelada ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)).
 - **Ciclo del agente** en `main`: `scripts/agent.py`, con un modelo simulado
   ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)).
@@ -122,7 +122,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Línea base y agente en `v2` ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)), en la rama `linea-base-v2` (tarea 26). `lexical_v2` se ajusta
-con 40 preguntas; las otras 20 se miden una sola vez y no se le muestran ni se le describen a quien ajusta. Después, SOKA decide el proveedor, el
-modelo, el presupuesto y dónde vive la llave. Ningún examen se corre antes de eso. Nadie que ajuste el agente o la línea base lee el examen de
-`v1` ni el de `v2`.
+El agente con un modelo de verdad ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)), en la rama `agente-local` (tarea 28): un modelo abierto en este PC,
+con Magnitude, sin gastar dinero ni bajar otros. Se conecta y los que ya están instalados contestan las 40 de ajuste. Después, SOKA aprueba el examen. Las
+20 reservadas se miden una sola vez por sistema y no se le muestran a quien ajusta. Ningún examen se corre sin el sí de SOKA. Nadie que ajuste el
+agente o la línea base lee el examen de `v1` ni el de `v2`.
