@@ -3456,3 +3456,39 @@ class TestE8ModelsAndAgentFeatures:
             )
         assert not (ws["root"] / "runs" / "bad-settings-run").exists()
 
+    def test_finish_reason_length_without_tools_returns_empty_response(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}])
+        model = models.ScriptedModel(
+            [
+                models.ModelReply(
+                    text='{"status": "answered", "value": "10", "company": null, "evidence": []}',
+                    tool_calls=(),
+                    usage=models.Usage(10, 8192),
+                    finish_reason="length",
+                )
+            ],
+            name="len-model",
+        )
+        agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="len-run",
+            prompt_path=ws["prompt"],
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        run_dir = ws["root"] / "runs" / "len-run"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": ""}]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert events[0]["kind"] == "model_reply"
+        assert events[0]["content"]["text"].startswith('{"status": "answered"')
+        assert events[0]["content"]["finish_reason"] == "length"
+        assert events[1]["kind"] == "final"
+        assert events[1]["content"] == ""
+
+

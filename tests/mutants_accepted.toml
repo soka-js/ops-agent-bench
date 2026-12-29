@@ -1206,19 +1206,20 @@ ids = [
 ]
 
 [[accepted]]
-reason = "Equivalent in Python for local_model.py: encoding name normalization ('utf-8~' maps to utf_8), tuple order in isinstance/except/membership/any(), and ord(ch) < 32 vs <= 32 / < 31 / < 33 because chr(31) and chr(32) already satisfy ch.isspace()."
+reason = "Equivalent in Python for local_model.py: encoding name normalization ('utf-8~' maps to utf_8), and tuple order in isinstance/except/membership/any()."
 ids = [
-  "e3e7d26eab",  # local_model.py module: swap order | "context", "n_ctx" -> "n_ctx", "context"
-  "8ed033b823",  # local_model.py module: swap order | "n_ctx", "too many tokens" -> "too many tokens", "n_ctx"
-  "66c7711404",  # local_model.py module: swap order | "too many tokens", "prompt is too long" -> "prompt is too long", "too many tokens"
+  "b8f3d59003",  # local_model.py module: swap order | "context_length_exceeded", "exceed_context_size" -> "exceed_context_size", "context_length_exceeded"
+  "9cb744451e",  # local_model.py module: swap order | "exceed", "maximum" -> "maximum", "exceed"
+  "a88ddb351b",  # local_model.py module: swap order | "maximum", "too long" -> "too long", "maximum"
+  "77caf3b258",  # local_model.py module: swap order | "context size", "context length" -> "context length", "context size"
+  "805ddbf765",  # local_model.py module: swap order | "context length", "context window" -> "context window", "context length"
   "6512792691",  # local_model.py _validate_timeout: swap order | int, float -> float, int
-  "22bc91c408",  # local_model.py _validate_base_url: comparison | < -> <=
-  "bf70a5e005",  # local_model.py _validate_base_url: minus one | 32 -> 31
-  "b848d588a1",  # local_model.py _validate_base_url: plus one | 32 -> 33
   "973d0bad4c",  # local_model.py _format_messages: swap order | "system", "user" -> "user", "system"
+  "6282e12f2e",  # local_model.py _parse_tool_arguments: swap order | ValueError, RecursionError -> RecursionError, ValueError
   "0632eaadbe",  # local_model.py _parse_completion: other text | "utf-8" -> 'utf-8~'
   "c46c7e4bfc",  # local_model.py _parse_completion: other text | "utf-8" -> 'utf-8~'
-  "d33eed3c94",  # local_model.py _parse_completion: swap order | UnicodeDecodeError, json.JSONDecodeError -> json.JSONDecodeError, UnicodeDecodeError
+  "7a633ea792",  # local_model.py _parse_completion: swap order | UnicodeDecodeError, ValueError -> ValueError, UnicodeDecodeError
+  "0bfb1c995f",  # local_model.py _parse_completion: swap order | ValueError, RecursionError -> RecursionError, ValueError
   "4f68b413d8",  # local_model.py LocalModel.step: other text | "utf-8" -> 'utf-8~'
   "3cf409d89d",  # local_model.py LocalModel.step: swap order | OSError, http.client.HTTPException -> http.client.HTTPException, OSError
   "198305145e",  # local_model.py LocalModel.step: other text | "utf-8" -> 'utf-8~'

@@ -5,6 +5,8 @@ import contextlib
 import hashlib
 import http.client
 import json
+import math
+import re
 import sys
 import urllib.parse
 from collections.abc import Callable
@@ -18,18 +20,40 @@ if _SCRIPTS_DIR not in sys.path:
 import models  # noqa: E402
 
 DEFAULT_BASE_URL = "http://127.0.0.1:10100/inference/v1"
+DEFAULT_HTTP_PORT = 80
 DEFAULT_TEMPERATURE = 0
 DEFAULT_SEED = 2027
 DEFAULT_MAX_OUTPUT_TOKENS = 8192
 DEFAULT_TIMEOUT_S = 900
 MAX_ERROR_BODY_CHARS = 500
+MAX_ARG_DEPTH = 100
 ALLOWED_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
-_CONTEXT_FULL_PATTERNS: tuple[str, ...] = (
-    "context",
-    "n_ctx",
-    "too many tokens",
-    "prompt is too long",
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_CONTEXT_FULL_CODES: tuple[str, ...] = (
+    "context_length_exceeded",
+    "exceed_context_size",
 )
+_CONTEXT_OVERFLOW_WORDS: tuple[str, ...] = (
+    "exceed",
+    "maximum",
+    "too long",
+)
+_CONTEXT_NOUNS: tuple[str, ...] = (
+    "context size",
+    "context length",
+    "context window",
+)
+
+
+class _DupDict(dict):
+    """Marker dict subclass for JSON objects decoded with duplicate keys."""
+
+
+class _OversizedInt:
+    """Marker for JSON integer literals exceeding Python's int digit limit."""
+
+    def __init__(self, raw: str) -> None:
+        self.raw = raw
 
 
 def _sha256_file(path: Path) -> str:
@@ -49,10 +73,10 @@ def _validate_timeout(timeout_s: Any) -> int | float:
     return timeout_s
 
 
-def _validate_base_url(base_url: Any) -> tuple[str, str, int | None, str]:
+def _validate_base_url(base_url: Any) -> tuple[str, str, int, str]:
     if not isinstance(base_url, str):
         raise ValueError("base_url must be a non-empty string")
-    if any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in base_url):
+    if any(ord(ch) < 33 or ord(ch) > 126 or ch == "\\" for ch in base_url):
         raise ValueError(f"invalid characters in base_url: {base_url!r}")
     if "?" in base_url or "#" in base_url:
         raise ValueError(f"base_url must not contain query or fragment: {base_url!r}")
@@ -67,7 +91,9 @@ def _validate_base_url(base_url: Any) -> tuple[str, str, int | None, str]:
             f"base_url host must be 127.0.0.1, localhost, or ::1, got {host!r}"
         )
     port = parsed.port
-    if port is not None and port < 1:
+    if port is None:
+        port = DEFAULT_HTTP_PORT
+    elif port < 1:
         raise ValueError(f"invalid port in base_url: {port}")
     normalized_url = base_url.rstrip("/")
     endpoint_path = f"{parsed.path.rstrip('/')}/chat/completions"
@@ -76,12 +102,41 @@ def _validate_base_url(base_url: Any) -> tuple[str, str, int | None, str]:
 
 def _mentions_context(body_text: str) -> bool:
     lowered = body_text.lower()
-    return any(pattern in lowered for pattern in _CONTEXT_FULL_PATTERNS)
+    if any(code in lowered for code in _CONTEXT_FULL_CODES):
+        return True
+    return any(word in lowered for word in _CONTEXT_OVERFLOW_WORDS) and any(
+        noun in lowered for noun in _CONTEXT_NOUNS
+    )
+
+
+def _replace_surrogates(value: Any) -> Any:
+    if isinstance(value, str):
+        return _SURROGATE_RE.sub("\ufffd", value)
+    if isinstance(value, dict):
+        return {_replace_surrogates(k): _replace_surrogates(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_replace_surrogates(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_replace_surrogates(item) for item in value)
+    return value
+
+
+def _collect_conversation_ids(messages: list[dict[str, Any]]) -> set[str]:
+    used: set[str] = set()
+    for msg in messages:
+        role = msg.get("role")
+        if role == "assistant":
+            for tc in msg.get("tool_calls", ()):
+                used.add(tc["id"])
+        elif role == "tool":
+            used.add(msg["tool_call_id"])
+    return used
 
 
 def _format_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    clean_messages = _replace_surrogates(messages)
     wire_messages: list[dict[str, Any]] = []
-    for msg in messages:
+    for msg in clean_messages:
         role = msg.get("role")
         if role in ("system", "user"):
             wire_messages.append({"role": role, "content": msg["content"]})
@@ -137,36 +192,117 @@ def _protocol_error(status: int, detail: str, body_text: str) -> models.ModelErr
     return models.ModelError(f"HTTP {status}: {detail}: {snippet}", retryable=False)
 
 
+def _decode_pairs_tracking_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    has_dup = False
+    for key, val in pairs:
+        if key in result:
+            has_dup = True
+        result[key] = val
+    if has_dup:
+        return _DupDict(result)
+    return result
+
+
+def _decode_int_tracking_oversized(raw: str) -> int | _OversizedInt:
+    try:
+        return int(raw)
+    except ValueError:
+        return _OversizedInt(raw)
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {token!r}")
+
+
+def _reject_dup_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        result[key] = val
+    return result
+
+
+def _is_valid_args_dict(value: dict[str, Any]) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, _DupDict):
+            return False
+        if isinstance(current, dict):
+            next_depth = depth + 1
+            if next_depth > MAX_ARG_DEPTH:
+                return False
+            for item in current.values():
+                stack.append((item, next_depth))
+        elif isinstance(current, list):
+            next_depth = depth + 1
+            if next_depth > MAX_ARG_DEPTH:
+                return False
+            for item in current:
+                stack.append((item, next_depth))
+        elif isinstance(current, _OversizedInt):
+            return False
+        elif isinstance(current, float) and not math.isfinite(current):
+            return False
+    return True
+
+
+def _stringify_invalid_args(raw_args: Any) -> str:
+    if raw_args is None:
+        return ""
+    return json.dumps(
+        raw_args,
+        ensure_ascii=False,
+        allow_nan=True,
+        default=lambda obj: obj.raw,
+    )
+
+
 def _parse_tool_arguments(raw_args: Any) -> dict[str, Any]:
     if isinstance(raw_args, str):
         try:
-            parsed = json.loads(raw_args)
-        except json.JSONDecodeError:
+            parsed = json.loads(
+                raw_args,
+                object_pairs_hook=_reject_dup_pairs,
+                parse_constant=_reject_json_constant,
+            )
+        except (ValueError, RecursionError):
             return {"invalid_arguments": raw_args}
-        if isinstance(parsed, dict):
+        if isinstance(parsed, dict) and _is_valid_args_dict(parsed):
             return parsed
         return {"invalid_arguments": raw_args}
-    text = "" if raw_args is None else json.dumps(raw_args, ensure_ascii=False)
-    return {"invalid_arguments": text}
+    if isinstance(raw_args, dict) and _is_valid_args_dict(raw_args):
+        return raw_args
+    return {"invalid_arguments": _stringify_invalid_args(raw_args)}
 
 
 def _parse_tool_calls(
     raw_tool_calls: Any,
     status: int,
     body_text: str,
+    used_ids: set[str],
     next_id: Callable[[], str],
 ) -> tuple[models.ToolCall, ...]:
     if raw_tool_calls is None:
         return ()
     if not isinstance(raw_tool_calls, list):
         raise _protocol_error(status, "tool_calls must be a list", body_text)
-    parsed_calls: list[models.ToolCall] = []
+    taken = set(used_ids)
     for raw_tc in raw_tool_calls:
         if not isinstance(raw_tc, dict):
             raise _protocol_error(status, "tool_call entry must be an object", body_text)
         raw_id = raw_tc.get("id")
+        if isinstance(raw_id, str):
+            taken.add(raw_id)
+    parsed_calls: list[models.ToolCall] = []
+    for raw_tc in raw_tool_calls:
+        raw_id = raw_tc.get("id")
         if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
             tc_id = next_id()
+            while tc_id in taken:
+                tc_id = next_id()
         elif isinstance(raw_id, str):
             tc_id = raw_id
         else:
@@ -207,12 +343,17 @@ def _parse_optional_str(value: Any, field: str, status: int, body_text: str) -> 
 def _parse_completion(
     raw_body: bytes,
     status: int,
+    used_ids: set[str],
     next_id: Callable[[], str],
 ) -> models.ModelReply:
     body_text = raw_body.decode("utf-8", errors="replace")
     try:
-        data = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=_decode_pairs_tracking_dups,
+            parse_int=_decode_int_tracking_oversized,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise _protocol_error(status, "invalid JSON response", body_text) from exc
 
     if not isinstance(data, dict):
@@ -234,7 +375,9 @@ def _parse_completion(
     finish_reason = _parse_optional_str(
         choice.get("finish_reason"), "finish_reason", status, body_text
     )
-    tool_calls = _parse_tool_calls(message.get("tool_calls"), status, body_text, next_id)
+    tool_calls = _parse_tool_calls(
+        message.get("tool_calls"), status, body_text, used_ids, next_id
+    )
 
     return models.ModelReply(
         text=text,
@@ -297,6 +440,7 @@ class LocalModel:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> models.ModelReply:
+        used_ids = _collect_conversation_ids(messages)
         payload = {
             "model": self._model_id,
             "messages": _format_messages(messages),
@@ -330,4 +474,4 @@ class LocalModel:
             retryable = status == 429 or 500 <= status <= 599
             raise models.ModelError(message, retryable=retryable)
 
-        return _parse_completion(raw_body, status, self._next_call_id)
+        return _parse_completion(raw_body, status, used_ids, self._next_call_id)

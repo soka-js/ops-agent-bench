@@ -253,6 +253,7 @@ class TestLocalModelConstructionAndSecurity:
             ("http://127.0.0.1:10100/v1~", "http://127.0.0.1:10100/v1~"),
             ("http://localhost:8080/v1", "http://localhost:8080/v1"),
             ("http://[::1]:10100/inference/v1", "http://[::1]:10100/inference/v1"),
+            ("http://[::1]/v1", "http://[::1]/v1"),
             ("http://127.0.0.1", "http://127.0.0.1"),
         ],
     )
@@ -306,6 +307,9 @@ class TestLocalModelConstructionAndSecurity:
             "http://127.0.0.1:10100/v1\r\nX-Injected: 1",
             "http://127.0.0.1:10100/v1\x00null",
             "http://127.0.0.1:10100/v1\x1fctrl",
+            "http://127.0.0.1:10100/v1\x7fdel",
+            "http://127.0.0.1:10100/v1/ação",
+            "http://127.0.0.1:10100/v1/\u00a0nbsp",
             "http://127.0.0.1:10100/v1\\foo",
             "http://127.0.0.1\\@evil.com/v1",
             "http:///v1",
@@ -479,6 +483,53 @@ class TestLocalModelConstructionAndSecurity:
             )
             assert ipv6_model.step([{"role": "user", "content": "hi"}], []).text == "ok"
             assert srv6.requests[0]["path"] == "/inference/v1/chat/completions"
+
+    def test_ipv6_without_port_uses_port_80(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        weights = _make_weights(tmp_path)
+        captured: list[tuple[str, int | None, Any]] = []
+
+        class _FakeResponse:
+            status = 200
+
+            def read(self) -> bytes:
+                return json.dumps(
+                    {
+                        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                    }
+                ).encode("utf-8")
+
+        orig_conn_cls = local_model.http.client.HTTPConnection
+
+        class _SpyConn:
+            def __init__(self, host: str, port: int | None = None, timeout: Any = None) -> None:
+                # Verify real HTTPConnection accepts (host, port) without misparsing ::1
+                real_conn = orig_conn_cls(host, port, timeout=timeout)
+                captured.append((real_conn.host, real_conn.port, timeout))
+                real_conn.close()
+
+            def request(self, method: str, path: str, body: bytes = b"", headers: dict[str, str] | None = None) -> None:
+                assert method == "POST"
+                assert path == "/v1/chat/completions"
+
+            def getresponse(self) -> _FakeResponse:
+                return _FakeResponse()
+
+            def close(self) -> None:
+                return
+
+        monkeypatch.setattr(local_model.http.client, "HTTPConnection", _SpyConn)
+        model = local_model.LocalModel(
+            model_id="m1",
+            base_url="http://[::1]/v1",
+            weights_path=weights,
+            server="Magnitude 1.0",
+        )
+        reply = model.step([{"role": "user", "content": "hi"}], [])
+        assert reply.text == "ok"
+        assert captured == [("::1", 80, 900)]
 
 
 # ------------------------------------------------------------------ protocol & two-step conversation tests
@@ -982,6 +1033,20 @@ class TestLocalModelErrorsAndRetries:
             (599, "custom 5xx", 4, models.ModelError, True),
             (500, '{"error": "context length exceeded"}', 4, models.ModelError, True),
             (400, '{"error": "invalid parameter"}', 1, models.ModelError, False),
+            (400, '{"error": "failed to load model: could not create llama context (out of memory)"}', 1, models.ModelError, False),
+            (400, '{"error": "context deadline exceeded"}', 1, models.ModelError, False),
+            (400, '{"error": "Unexpected field context_length"}', 1, models.ModelError, False),
+            (400, '{"error": "invalid context window"}', 1, models.ModelError, False),
+            (400, '{"error": "prompt is too long"}', 1, models.ModelError, False),
+            (400, '{"error": "request exceeds n_ctx limit"}', 1, models.ModelError, False),
+            (400, '{"error": "too many tokens in prompt"}', 1, models.ModelError, False),
+            (
+                400,
+                '{"error":{"message":"Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant","type":"invalid_request_error","code":"invalid_request"}}',
+                1,
+                models.ModelError,
+                False,
+            ),
             (401, '{"error": "unauthorized"}', 1, models.ModelError, False),
             (403, '{"error": "forbidden"}', 1, models.ModelError, False),
             (404, '{"error": "not found"}', 1, models.ModelError, False),
@@ -1041,12 +1106,15 @@ class TestLocalModelErrorsAndRetries:
     @pytest.mark.parametrize(
         "status,body",
         [
-            (400, '{"error": {"message": "maximum context length exceeded"}}'),
-            (400, '{"error": "request exceeds n_ctx limit"}'),
-            (400, '{"error": "too many tokens in prompt"}'),
-            (400, '{"error": "prompt is too long"}'),
-            (413, '{"error": "exceeds the available CONTEXT size"}'),
-            (413, "x" * 600 + " context window full"),
+            (
+                400,
+                '{"error":{"message":"prompt is too long: 316188 tokens leave no generation capacity in a 262144-token context","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}',
+            ),
+            (400, '{"error": "exceed_context_size_error"}'),
+            (400, '{"error": {"message": "maximum context length reached"}}'),
+            (400, '{"error": "input is too long for context window"}'),
+            (413, '{"error": "request EXCEEDS available CONTEXT SIZE"}'),
+            (413, "x" * 600 + " prompt is too long for context window"),
         ],
     )
     def test_context_full_statuses_and_body_truncation(
@@ -1135,6 +1203,8 @@ class TestLocalModelErrorsAndRetries:
             (b"not json at all", "200"),
             (b"\xff\xfe", "200"),
             (b"[]", "200"),
+            (("[" * 2000 + "]" * 2000).encode("utf-8"), "200"),
+            (('{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":' + "9" * 4500 + ',"completion_tokens":1}}').encode("utf-8"), "usage"),
             (b'{"usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "choices"),
             (b'{"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "choices"),
             (b'{"choices": {"x": 1}, "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "choices"),
@@ -1155,6 +1225,7 @@ class TestLocalModelErrorsAndRetries:
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": 123}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "tool_calls"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": ["bad"]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "tool_call"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": 123, "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
+            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": [], "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": "bad"}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "function"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": {"name": ""}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "name"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": {"name": "   "}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "name"),
@@ -1628,6 +1699,19 @@ class TestLocalModelCLI:
                 ],
             ),
             (
+                "non-ascii-base-url",
+                [
+                    "--model",
+                    "local:m1",
+                    "--base-url",
+                    "http://127.0.0.1:10100/v1/ação",
+                    "--weights",
+                    str(weights),
+                    "--server",
+                    "Magnitude 1.0",
+                ],
+            ),
+            (
                 "empty-base-url",
                 [
                     "--model",
@@ -1703,3 +1787,497 @@ class TestLocalModelCLI:
                 weights=tmp_path / "missing.gguf",
                 server="Magnitude 1.0",
             )
+
+
+# ------------------------------------------------------------------ E8 correction round tests (items 1-5)
+
+
+def _nested_dict_json(depth: int) -> str:
+    return '{"a":' * depth + "1" + "}" * depth
+
+
+def _nested_dict_obj(depth: int) -> dict[str, Any]:
+    obj: Any = 1
+    for _ in range(depth):
+        obj = {"a": obj}
+    return obj
+
+
+class TestE8Corrections:
+    @pytest.mark.parametrize(
+        "bad_args_str",
+        [
+            '{"x": NaN}',
+            '{"x": Infinity}',
+            '{"x": -Infinity}',
+            '{"x": 1e309}',
+            '{"a": 1, "a": 2}',
+            '{"outer": {"k": 1, "k": 2}}',
+            '{"n": ' + "9" * 4500 + "}",
+            _nested_dict_json(101),
+            '{"a": ' + "[" * 100 + "1" + "]" * 100 + "}",
+            "[" * 5000,
+            "[" * 5000 + "]" * 5000,
+            _nested_dict_json(2000),
+        ],
+    )
+    def test_1a_strict_json_string_arguments_rejected_without_crashing(
+        self, tmp_path: Path, bad_args_str: str
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
+        weights = _make_weights(tmp_path)
+        replies = [
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "tc1",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": bad_args_str},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+            ),
+            _json_response(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 2},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = replies[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="strict-args",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+            assert summary["tool_errors"] == 1
+            assert summary["answered"] == 1
+            events = _read_jsonl(ws["root"] / "runs" / "strict-args" / "events.jsonl")
+            tc_ev = next(ev for ev in events if ev["kind"] == "tool_call")
+            assert tc_ev["content"]["arguments"] == {"invalid_arguments": bad_args_str}
+
+    def test_1a_and_1c_depth_100_allowed_and_object_arguments_accepted_with_same_limits(
+        self, tmp_path: Path
+    ) -> None:
+        weights = _make_weights(tmp_path)
+        valid_100_str = _nested_dict_json(100)
+        valid_100_obj = _nested_dict_obj(100)
+
+        # String at exact depth 100 is accepted as a dict
+        raw_responses: list[bytes] = [
+            json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "c1",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": valid_100_str},
+                                    },
+                                    {
+                                        "id": "c2",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": {"expression": "2+2"}},
+                                    },
+                                    {
+                                        "id": "c3",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": valid_100_obj},
+                                    },
+                                    {
+                                        "id": "c4",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "calculate",
+                                            "arguments": '{"rate": 1.5, "nested": ' + "[" * 99 + "1" + "]" * 99 + "}",
+                                        },
+                                    },
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+                }
+            ).encode("utf-8"),
+            # Object arguments violating 1a limits: NaN, Infinity, duplicate key, >4300-digit int, depth 101 (dict & list)
+            (
+                '{"choices":[{"message":{"role":"assistant","content":"","tool_calls":['
+                '{"id":"b1","function":{"name":"calculate","arguments":{"x":NaN}}},'
+                '{"id":"b2","function":{"name":"calculate","arguments":{"x":Infinity}}},'
+                '{"id":"b3","function":{"name":"calculate","arguments":{"a":1,"a":2}}},'
+                '{"id":"b4","function":{"name":"calculate","arguments":{"n":' + "9" * 4500 + '}}},'
+                '{"id":"b5","function":{"name":"calculate","arguments":' + _nested_dict_json(101) + '}},'
+                '{"id":"b6","function":{"name":"calculate","arguments":{"a":' + "[" * 100 + "1" + "]" * 100 + '}}}'
+                ']},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":5}}'
+            ).encode("utf-8"),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            body_bytes = raw_responses[idx]
+            idx += 1
+            return 200, {"Content-Type": "application/json"}, body_bytes
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            r1 = model.step([{"role": "user", "content": "hi"}], [])
+            assert r1.tool_calls[0].arguments == valid_100_obj
+            assert r1.tool_calls[1].arguments == {"expression": "2+2"}
+            assert r1.tool_calls[2].arguments == valid_100_obj
+            assert r1.tool_calls[3].arguments["rate"] == 1.5
+
+            r2 = model.step([{"role": "user", "content": "hi"}], [])
+            assert len(r2.tool_calls) == 6
+            for tc in r2.tool_calls:
+                assert list(tc.arguments.keys()) == ["invalid_arguments"]
+                assert isinstance(tc.arguments["invalid_arguments"], str)
+
+    def test_1b_lone_surrogates_replaced_with_fffd_on_wire_but_preserved_in_logs(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Surrogate test"}])
+        weights = _make_weights(tmp_path)
+
+        # Turn 1 returns surrogates in content, reasoning, id, name, argument key & value
+        turn1_body = (
+            '{"choices":[{"message":{"role":"assistant",'
+            '"content":"txt\\ud800end",'
+            '"reasoning_content":"rsn\\ud801end",'
+            '"tool_calls":[{"id":"id\\ud802end","type":"function",'
+            '"function":{"name":"tool\\ud803end","arguments":"{\\"k\\\\ud804\\": \\"v\\\\ud805\\"}"}}]},'
+            '"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+        ).encode("utf-8")
+        turn2_body = (
+            '{"choices":[{"message":{"role":"assistant","content":"final\\ud806end"},'
+            '"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":4}}'
+        ).encode("utf-8")
+        responses = [turn1_body, turn2_body]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = responses[idx]
+            idx += 1
+            return 200, {"Content-Type": "application/json"}, resp
+
+        class _SurrogateToolbox:
+            def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+                return {"res": "out\ud807end"}
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="surrogate-wire",
+                toolbox=_SurrogateToolbox(),
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+            assert summary["answered"] == 1
+
+            # Request 2 sent to server has U+FFFD everywhere (no UnicodeEncodeError)
+            req2_msgs = srv.requests[1]["json"]["messages"]
+            assistant_msg = req2_msgs[2]
+            assert assistant_msg["content"] == "txt\ufffdend"
+            assert assistant_msg["reasoning_content"] == "rsn\ufffdend"
+            assert assistant_msg["tool_calls"][0]["id"] == "id\ufffdend"
+            assert assistant_msg["tool_calls"][0]["function"]["name"] == "tool\ufffdend"
+            assert json.loads(assistant_msg["tool_calls"][0]["function"]["arguments"]) == {
+                "k\ufffd": "v\ufffd"
+            }
+            tool_msg = req2_msgs[3]
+            assert tool_msg["tool_call_id"] == "id\ufffdend"
+
+            # Direct step with raw surrogate in tool result content also replaces with U+FFFD
+            responses.append(turn2_body)
+            model.step(
+                [
+                    {"role": "user", "content": "u\ud808"},
+                    {
+                        "role": "assistant",
+                        "content": "a\ud809",
+                        "reasoning": "r\ud80a",
+                        "tool_calls": [
+                            {
+                                "id": "c\ud80b",
+                                "name": "n\ud80c",
+                                "arguments": {"k\ud80d": ["v\ud80e", ("t\ud80f",)]},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "c\ud80b", "content": "toolres\ud810end"},
+                ],
+                [],
+            )
+            req3_msgs = srv.requests[2]["json"]["messages"]
+            assert req3_msgs[0]["content"] == "u\ufffd"
+            assert req3_msgs[1]["content"] == "a\ufffd"
+            assert req3_msgs[1]["reasoning_content"] == "r\ufffd"
+            assert req3_msgs[1]["tool_calls"][0]["id"] == "c\ufffd"
+            assert req3_msgs[1]["tool_calls"][0]["function"]["name"] == "n\ufffd"
+            assert json.loads(req3_msgs[1]["tool_calls"][0]["function"]["arguments"]) == {
+                "k\ufffd": ["v\ufffd", ["t\ufffd"]]
+            }
+            assert req3_msgs[2] == {
+                "role": "tool",
+                "tool_call_id": "c\ufffd",
+                "content": "toolres\ufffdend",
+            }
+
+        # Logs preserve the original surrogates
+        run_dir = ws["root"] / "runs" / "surrogate-wire"
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert events[0]["content"]["text"] == "txt\ud800end"
+        assert events[0]["content"]["reasoning"] == "rsn\ud801end"
+        assert events[0]["content"]["tool_calls"][0]["id"] == "id\ud802end"
+        assert events[0]["content"]["tool_calls"][0]["name"] == "tool\ud803end"
+        assert events[0]["content"]["tool_calls"][0]["arguments"] == {"k\ud804": "v\ud805"}
+        assert events[2]["content"]["result"] == {"res": "out\ud807end"}
+        responses_rows = _read_jsonl(run_dir / "responses.jsonl")
+        assert responses_rows == [{"id": "q1", "response": "final\ud806end"}]
+
+    def test_2_length_finish_reason_without_tools_clears_response_but_keeps_model_reply(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[
+                {"id": "q1", "question": "Truncated final"},
+                {"id": "q2", "question": "Length with tool call continues"},
+            ],
+            real_store=True,
+        )
+        weights = _make_weights(tmp_path)
+        cut_json = '{"status": "answered", "value": "5", "company": null, "evidence": []}'
+        responses = [
+            # q1: finish_reason == "length" with no tool_calls -> response must be ""
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": cut_json},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
+                }
+            ),
+            # q2 step 1: finish_reason == "length" WITH tool_calls -> continues normally
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "partial thought",
+                                "tool_calls": [
+                                    {
+                                        "id": "tc1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "calculate",
+                                            "arguments": '{"expression": "2+2"}',
+                                        },
+                                    }
+                                ],
+                            },
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+                }
+            ),
+            # q2 step 2: finish_reason == "stop" -> saved normally
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "4"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 30, "completion_tokens": 5},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = responses[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="length-cut",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+            assert summary["answered"] == 2
+
+        run_dir = ws["root"] / "runs" / "length-cut"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "q1", "response": ""},
+            {"id": "q2", "response": "4"},
+        ]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        q1_events = [ev for ev in events if ev["question_id"] == "q1"]
+        assert [ev["kind"] for ev in q1_events] == ["model_reply", "final"]
+        assert q1_events[0]["content"]["text"] == cut_json
+        assert q1_events[0]["content"]["finish_reason"] == "length"
+        assert q1_events[1]["content"] == ""
+
+    def test_5_generated_tool_call_ids_never_collide_with_reply_or_conversation(
+        self, tmp_path: Path
+    ) -> None:
+        weights = _make_weights(tmp_path)
+        responses = [
+            # Reply has missing id FIRST, then explicit "call_1" SECOND -> generated id must skip "call_1"
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": '{"expression": "1+1"}'},
+                                    },
+                                    {
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": '{"expression": "2+2"}'},
+                                    },
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+                }
+            ),
+            # Fresh model instance receives conversation with call_1 (assistant) and call_2 (tool);
+            # missing id must skip both!
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": '{"expression": "3+3"}'},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = responses[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            m1 = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            r1 = m1.step([{"role": "user", "content": "hi"}], [])
+            ids1 = [tc.id for tc in r1.tool_calls]
+            assert len(set(ids1)) == 2
+            assert ids1[1] == "call_1"
+            assert ids1[0] != "call_1"
+
+            m2 = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            r2 = m2.step(
+                [
+                    {"role": "user", "content": "hi"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"id": "call_1", "name": "calculate", "arguments": {"expression": "1"}}],
+                    },
+                    {"role": "tool", "tool_call_id": "call_2", "content": "{}"},
+                ],
+                [],
+            )
+            assert r2.tool_calls[0].id not in {"call_1", "call_2"}
+

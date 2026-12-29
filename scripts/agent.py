@@ -757,8 +757,9 @@ def _run_question(
         except models.ContextFull:
             return ""
         if not reply.tool_calls:
-            recorder.record_event(question_id, step, "final", reply.text, 0)
-            return reply.text
+            final_text = "" if reply.finish_reason == "length" else reply.text
+            recorder.record_event(question_id, step, "final", final_text, 0)
+            return final_text
 
         serialized_calls = [
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
