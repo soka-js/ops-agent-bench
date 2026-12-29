@@ -496,7 +496,8 @@ ids = [
 [[accepted]]
 reason = "Equivalent in Python or no written rule: encoding name normalization ('utf-8~' maps to utf_8), temporary file prefix, JSON pretty-print indent, membership/except/resume-check order, argparse help/dest/choice order, and comparing +/-inf against 0 vs 1 inside math.isinf()."
 ids = [
-  "d88e8a0781",  # agent.py module: swap order | "model", "benchmark" -> "benchmark", "model"
+  "bb2b29c938",  # agent.py module: swap order | "model", "model_settings" -> "model_settings", "model"
+  "2f30739b10",  # agent.py module: swap order | "model_settings", "benchmark" -> "benchmark", "model_settings"
   "7da7804e26",  # agent.py module: swap order | "benchmark", "split" -> "split", "benchmark"
   "920a878e78",  # agent.py module: swap order | "split", "prompt_sha256" -> "prompt_sha256", "split"
   "74a2611b8b",  # agent.py module: swap order | "prompt_sha256", "house_rules_sha256" -> "house_rules_sha256", "prompt_sha256"
@@ -521,6 +522,8 @@ ids = [
   "3f5d6ef8cb",  # agent.py _read_jsonl_for_resume: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
   "43cf70a9dc",  # agent.py _read_jsonl_for_resume: other text | "utf-8" -> 'utf-8~'
   "f07bbd1f0d",  # agent.py _validate_existing_events: swap order | "final", "max_steps" -> "max_steps", "final"
+  "12669d8f04",  # agent.py _validate_existing_events: swap order | "max_steps", "context_full" -> "context_full", "max_steps"
+  "9cef044688",  # agent.py build_model: swap order | ValueError, OSError -> OSError, ValueError
   "cb77aa90d4",  # agent.py _validate_resume_meta: other text | "utf-8" -> 'utf-8~'
   "4c22923bd9",  # agent.py _validate_resume_meta: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
   "a84ed5e8dc",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
@@ -530,7 +533,8 @@ ids = [
   "3c1224c5d2",  # agent.py _build_parser: other text | "Run the agent on a benchmark split." -> 'Run the agent on a benchmark split.~'
   "f6d5169c72",  # agent.py _build_parser: swap order | "v1", "v2" -> "v2", "v1"
   "bcc4ede0d5",  # agent.py _build_parser: other text | "Benchmark version (default: v1)." -> 'Benchmark version (default: v1).~'
-  "581c6fa4b6",  # agent.py _build_parser: other text | "Model name (e.g. 'no-answer')." -> "Model name (e.g. 'no-answer').~"
+  "b633641596",  # agent.py _build_parser: other text | "Model name (e.g. 'no-answer', 'local:<id>')." -> "Model name (e.g. 'no-answer', 'local:<id>').~"
+  "c0558a2cd6",  # agent.py _build_parser: other text | "Loopback OpenAI-compatible base URL for local models." -> 'Loopback OpenAI-compatible base URL for local models.~'
   "5eea4c1924",  # agent.py _build_parser: swap order | "dev", "exam" -> "exam", "dev"
   "1da0a0b498",  # agent.py _build_parser: other text | "Path to DuckDB store." -> 'Path to DuckDB store.~'
   "2ac8f14c75",  # agent.py _build_parser: other text | "Run directory name under runs/." -> 'Run directory name under runs/.~'
@@ -1187,4 +1191,43 @@ ids = [
     "d4e7e05885",
     "ee96784b1c",
     "1e70a92071",
+]
+
+
+[[accepted]]
+reason = "Running a script from the scripts folder already puts that folder in sys.path. These lines matter only under python -P or -I, or when another program imports local_model without that folder in sys.path."
+ids = [
+  "724d6fa4d8",  # local_model.py module: drop str() | str(Path(__file__).resolve().parent) -> (Path(__file__).resolve().parent)
+  "e56738d154",  # local_model.py module: always false | _SCRIPTS_DIR not in sys.path -> False
+  "13ce26b0ea",  # local_model.py module: always true | _SCRIPTS_DIR not in sys.path -> True
+  "f03966a724",  # local_model.py module: comparison | not in -> in
+  "80fe07ec67",  # local_model.py module: delete statement | sys.path.insert(0, _SCRIPTS_DIR) -> pass
+  "548a47015e",  # local_model.py module: plus one | 0 -> 1
+]
+
+[[accepted]]
+reason = "Equivalent in Python for local_model.py: encoding name normalization ('utf-8~' maps to utf_8), tuple order in isinstance/except/membership/any(), and ord(ch) < 32 vs <= 32 / < 31 / < 33 because chr(31) and chr(32) already satisfy ch.isspace()."
+ids = [
+  "e3e7d26eab",  # local_model.py module: swap order | "context", "n_ctx" -> "n_ctx", "context"
+  "8ed033b823",  # local_model.py module: swap order | "n_ctx", "too many tokens" -> "too many tokens", "n_ctx"
+  "66c7711404",  # local_model.py module: swap order | "too many tokens", "prompt is too long" -> "prompt is too long", "too many tokens"
+  "6512792691",  # local_model.py _validate_timeout: swap order | int, float -> float, int
+  "22bc91c408",  # local_model.py _validate_base_url: comparison | < -> <=
+  "bf70a5e005",  # local_model.py _validate_base_url: minus one | 32 -> 31
+  "b848d588a1",  # local_model.py _validate_base_url: plus one | 32 -> 33
+  "973d0bad4c",  # local_model.py _format_messages: swap order | "system", "user" -> "user", "system"
+  "0632eaadbe",  # local_model.py _parse_completion: other text | "utf-8" -> 'utf-8~'
+  "c46c7e4bfc",  # local_model.py _parse_completion: other text | "utf-8" -> 'utf-8~'
+  "d33eed3c94",  # local_model.py _parse_completion: swap order | UnicodeDecodeError, json.JSONDecodeError -> json.JSONDecodeError, UnicodeDecodeError
+  "4f68b413d8",  # local_model.py LocalModel.step: other text | "utf-8" -> 'utf-8~'
+  "3cf409d89d",  # local_model.py LocalModel.step: swap order | OSError, http.client.HTTPException -> http.client.HTTPException, OSError
+  "198305145e",  # local_model.py LocalModel.step: other text | "utf-8" -> 'utf-8~'
+  "2da71d2b9c",  # local_model.py LocalModel.step: swap order | 400, 413 -> 413, 400
+]
+
+[[accepted]]
+reason = "No written rule fixes the starting index or stride of generated synthetic tool_call ids, only that a call without id receives a unique non-empty id."
+ids = [
+  "52d6427725",  # local_model.py LocalModel.__init__: plus one | 0 -> 1
+  "dd5d6db101",  # local_model.py LocalModel._next_call_id: plus one | 1 -> 2
 ]

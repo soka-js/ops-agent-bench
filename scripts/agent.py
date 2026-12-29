@@ -26,6 +26,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import local_model  # noqa: E402
 import models  # noqa: E402
 import tools  # noqa: E402
 
@@ -44,6 +45,7 @@ QUESTION_KEYS: frozenset[str] = frozenset({"id", "question"})
 RESPONSE_KEYS: frozenset[str] = frozenset({"id", "response"})
 RESUME_CHECK_KEYS: tuple[str, ...] = (
     "model",
+    "model_settings",
     "benchmark",
     "split",
     "prompt_sha256",
@@ -154,7 +156,13 @@ def _sanitize_reply(reply: models.ModelReply) -> models.ModelReply:
         )
         for tc in reply.tool_calls
     )
-    return models.ModelReply(text=reply.text, tool_calls=sanitized_calls, usage=reply.usage)
+    return models.ModelReply(
+        text=reply.text,
+        tool_calls=sanitized_calls,
+        usage=reply.usage,
+        reasoning=reply.reasoning,
+        finish_reason=reply.finish_reason,
+    )
 
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -209,11 +217,42 @@ def get_git_info(repo_dir: Path) -> tuple[str, bool]:
     return commit, dirty
 
 
-def build_model(model_name: str) -> models.Model:
+def _get_model_settings(model: models.Model) -> dict[str, Any] | None:
+    raw = getattr(model, "settings", None)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise AgentError(f"model.settings must be a dict or None, got {type(raw).__name__}")
+    return copy.deepcopy(raw)
+
+
+def build_model(
+    model_name: str,
+    *,
+    base_url: str = local_model.DEFAULT_BASE_URL,
+    weights: str | Path | None = None,
+    server: str | None = None,
+) -> models.Model:
     """Instantiate a supported CLI model by name."""
     if model_name == "no-answer":
+        if weights is not None or server is not None:
+            raise AgentError("--weights and --server are not accepted with 'no-answer'")
         return models.NoAnswerModel()
-    raise AgentError(f"unknown model {model_name!r}; supported: 'no-answer'")
+    if model_name.startswith("local:"):
+        if weights is None:
+            raise AgentError("--weights is required with local:<id>")
+        if server is None:
+            raise AgentError("--server is required with local:<id>")
+        try:
+            return local_model.LocalModel(
+                model_id=model_name[len("local:") :],
+                weights_path=weights,
+                server=server,
+                base_url=base_url,
+            )
+        except (ValueError, OSError) as exc:
+            raise AgentError(str(exc)) from exc
+    raise AgentError(f"unknown model {model_name!r}; supported: 'no-answer', 'local:<id>'")
 
 
 def load_questions(questions_path: Path) -> list[tuple[str, str]]:
@@ -402,7 +441,7 @@ def _validate_existing_events(
             counts["tool_calls"] += 1
         elif kind == "tool_error":
             counts["tool_errors"] += 1
-        elif kind in ("final", "max_steps"):
+        elif kind in ("final", "max_steps", "context_full"):
             qid = obj.get("question_id")
             if isinstance(qid, str):
                 completed_qids.add(qid)
@@ -471,7 +510,7 @@ def _load_resume_state(
     missing_events = sorted(done_ids - completed_qids)
     if missing_events:
         raise AgentError(
-            f"cannot resume: response(s) without final/max_steps event: {', '.join(missing_events)}"
+            f"cannot resume: response(s) without final/max_steps/context_full event: {', '.join(missing_events)}"
         )
 
     pending_repairs: list[tuple[Path, bytes]] = []
@@ -526,6 +565,16 @@ def _call_model_with_retry(
         t0 = clock()
         try:
             raw_reply = model.step(copy.deepcopy(messages), copy.deepcopy(tools_spec))
+        except models.ContextFull as exc:
+            elapsed_ms = _elapsed_ms(clock, t0)
+            recorder.record_event(
+                question_id=question_id,
+                step=step,
+                kind="context_full",
+                content={"error": str(exc)},
+                ms=elapsed_ms,
+            )
+            raise
         except models.ModelError as exc:
             elapsed_ms = _elapsed_ms(clock, t0)
             if exc.retryable and attempt < len(retry_delays):
@@ -571,7 +620,14 @@ def _call_model_with_retry(
                 {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
                 for tc in reply.tool_calls
             ]
-            event_content = {"text": reply.text, "tool_calls": serialized_calls}
+            event_content: dict[str, Any] = {
+                "text": reply.text,
+                "tool_calls": serialized_calls,
+            }
+            if reply.reasoning:
+                event_content["reasoning"] = reply.reasoning
+            if reply.finish_reason:
+                event_content["finish_reason"] = reply.finish_reason
             _strict_json_dumps(event_content)
         except Exception as exc:
             requested_tools = [
@@ -686,17 +742,20 @@ def _run_question(
     ]
 
     for step in range(1, max_steps + 1):
-        reply = _call_model_with_retry(
-            model=model,
-            messages=messages,
-            tools_spec=tools_spec,
-            question_id=question_id,
-            step=step,
-            recorder=recorder,
-            retry_delays=retry_delays,
-            sleep_fn=sleep_fn,
-            clock=clock,
-        )
+        try:
+            reply = _call_model_with_retry(
+                model=model,
+                messages=messages,
+                tools_spec=tools_spec,
+                question_id=question_id,
+                step=step,
+                recorder=recorder,
+                retry_delays=retry_delays,
+                sleep_fn=sleep_fn,
+                clock=clock,
+            )
+        except models.ContextFull:
+            return ""
         if not reply.tool_calls:
             recorder.record_event(question_id, step, "final", reply.text, 0)
             return reply.text
@@ -705,10 +764,14 @@ def _run_question(
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
             for tc in reply.tool_calls
         ]
-        messages = [
-            *messages,
-            {"role": "assistant", "content": reply.text, "tool_calls": serialized_calls},
-        ]
+        assistant_msg: dict[str, Any] = {
+            "role": "assistant",
+            "content": reply.text,
+            "tool_calls": serialized_calls,
+        }
+        if reply.reasoning:
+            assistant_msg["reasoning"] = reply.reasoning
+        messages = [*messages, assistant_msg]
         for tc in reply.tool_calls:
             tool_msg = _execute_tool_call(toolbox, tc, question_id, step, recorder, clock)
             messages = [*messages, tool_msg]
@@ -868,11 +931,13 @@ def run_agent(
         root=root, benchmark=benchmark, split=split, store_path=store_path, name=name,
         prompt_path=prompt_path, limit=limit, confirm_exam=confirm_exam, max_steps=max_steps,
     )
+    model_settings = _get_model_settings(model)
     target_questions = all_questions[:limit]
     code_commit, code_dirty = git_info_fn(ROOT)
     current_meta: dict[str, Any] = {
         "name": run_name,
         "model": model.name,
+        "model_settings": model_settings,
         "benchmark": benchmark,
         "split": split,
         "prompt_file": _prompt_display_path(resolved_prompt, root),
@@ -950,7 +1015,24 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["v1", "v2"],
         help="Benchmark version (default: v1).",
     )
-    run_parser.add_argument("--model", required=True, help="Model name (e.g. 'no-answer').")
+    run_parser.add_argument(
+        "--model", required=True, help="Model name (e.g. 'no-answer', 'local:<id>')."
+    )
+    run_parser.add_argument(
+        "--base-url",
+        default=local_model.DEFAULT_BASE_URL,
+        help="Loopback OpenAI-compatible base URL for local models.",
+    )
+    run_parser.add_argument(
+        "--weights",
+        default=None,
+        help="Path to the local model weights file (required for local:<id>).",
+    )
+    run_parser.add_argument(
+        "--server",
+        default=None,
+        help="Local inference server name and version (required for local:<id>).",
+    )
     run_parser.add_argument("--split", required=True, choices=["dev", "exam"])
     run_parser.add_argument("--store", required=True, help="Path to DuckDB store.")
     run_parser.add_argument("--name", required=True, help="Run directory name under runs/.")
@@ -970,7 +1052,12 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     args = _build_parser().parse_args(argv)
     try:
-        model = build_model(args.model)
+        model = build_model(
+            args.model,
+            base_url=args.base_url,
+            weights=args.weights,
+            server=args.server,
+        )
         summary = run_agent(
             root=root,
             model=model,

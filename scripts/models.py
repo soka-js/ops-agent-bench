@@ -36,6 +36,8 @@ class ModelReply:
     text: str
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage = Usage(0, 0)
+    reasoning: str = ""
+    finish_reason: str = ""
 
 
 class ModelError(Exception):
@@ -45,6 +47,13 @@ class ModelError(Exception):
         super().__init__(message)
         self.message = message
         self.retryable = retryable
+
+
+class ContextFull(ModelError):
+    """Raised when the conversation exceeds the model's context window."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False)
 
 
 class Model(Protocol):

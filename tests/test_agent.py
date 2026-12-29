@@ -3250,3 +3250,209 @@ class TestV2BenchmarkAndP15Tokens:
         )
         assert meta_res2["input_tokens"] == meta_res["input_tokens"]
         assert meta_res2["output_tokens"] == meta_res["output_tokens"]
+
+
+class TestE8ModelsAndAgentFeatures:
+    def test_model_reply_reasoning_finish_reason_and_context_full(self) -> None:
+        default_reply = models.ModelReply(text="ok")
+        assert default_reply.reasoning == ""
+        assert default_reply.finish_reason == ""
+
+        full_reply = models.ModelReply(
+            text="ans",
+            tool_calls=(),
+            usage=models.Usage(10, 5),
+            reasoning="step by step",
+            finish_reason="stop",
+        )
+        assert full_reply.reasoning == "step by step"
+        assert full_reply.finish_reason == "stop"
+
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            full_reply.reasoning = "mutated"  # type: ignore[misc]
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            full_reply.finish_reason = "length"  # type: ignore[misc]
+
+        err = models.ContextFull("context window exceeded")
+        assert isinstance(err, models.ModelError)
+        assert err.retryable is False
+        assert err.message == "context window exceeded"
+        assert str(err) == "context window exceeded"
+
+    def test_reasoning_and_finish_reason_events_and_same_question_only(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[
+                {"id": "q1", "question": "Q1"},
+                {"id": "q2", "question": "Q2"},
+            ],
+        )
+        model = models.ScriptedModel(
+            [
+                models.ModelReply(
+                    text="Calling tool.",
+                    tool_calls=(models.ToolCall("tc1", "calculate", {"expression": "1+1"}),),
+                    usage=models.Usage(20, 10),
+                    reasoning="Think 1",
+                    finish_reason="tool_calls",
+                ),
+                models.ModelReply(
+                    text="Answer 1",
+                    tool_calls=(),
+                    usage=models.Usage(30, 12),
+                    reasoning="",
+                    finish_reason="stop",
+                ),
+                models.ModelReply(
+                    text="Answer 2",
+                    tool_calls=(),
+                    usage=models.Usage(15, 5),
+                    reasoning="",
+                    finish_reason="",
+                ),
+            ],
+            name="reason-model",
+        )
+        summary = agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="reasoning-run",
+            prompt_path=ws["prompt"],
+            toolbox=FakeToolbox(lambda n, a: {"result": "2"}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+
+        # Assistant message in step 2 of q1 carries reasoning; q2 starts fresh without reasoning
+        assert model.calls[1][0][2]["reasoning"] == "Think 1"
+        assert len(model.calls[2][0]) == 2
+        assert "reasoning" not in model.calls[2][0][0]
+        assert "reasoning" not in model.calls[2][0][1]
+
+        # model_reply events store reasoning and finish_reason only when non-empty
+        events = _read_jsonl(ws["root"] / "runs" / "reasoning-run" / "events.jsonl")
+        replies = [ev for ev in events if ev["kind"] == "model_reply"]
+        assert replies[0]["content"]["reasoning"] == "Think 1"
+        assert replies[0]["content"]["finish_reason"] == "tool_calls"
+        assert "reasoning" not in replies[1]["content"]
+        assert replies[1]["content"]["finish_reason"] == "stop"
+        assert "reasoning" not in replies[2]["content"]
+        assert "finish_reason" not in replies[2]["content"]
+
+        # run.json has model_settings: null right after model
+        raw_meta = json.loads(
+            (ws["root"] / "runs" / "reasoning-run" / "run.json").read_text(encoding="utf-8")
+        )
+        keys = list(raw_meta.keys())
+        assert keys.index("model") + 1 == keys.index("model_settings")
+        assert raw_meta["model_settings"] is None
+        assert summary["model_settings"] is None
+
+    def test_context_full_in_scripted_agent_and_resume_legacy_without_model_settings(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[
+                {"id": "q1", "question": "Q1"},
+                {"id": "q2", "question": "Q2"},
+                {"id": "q3", "question": "Q3"},
+            ],
+        )
+        slept: list[float] = []
+        model = models.ScriptedModel(
+            [
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc1", "calculate", {"expression": "1+1"}),),
+                    usage=models.Usage(10, 4),
+                ),
+                models.ContextFull("HTTP 413: context window full"),
+                models.ModelReply(text="A2", usage=models.Usage(12, 5)),
+                models.ModelError("stop before q3", retryable=False),
+            ],
+            name="ctx-model",
+        )
+        with pytest.raises(models.ModelError, match="stop before q3"):
+            agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="ctx-scripted",
+                prompt_path=ws["prompt"],
+                toolbox=FakeToolbox(lambda n, a: {"result": "2"}),
+                sleep_fn=slept.append,
+                clock=FakeClock(step_s=0.05),
+                git_info_fn=_fake_git_info,
+            )
+
+        assert slept == []
+        run_dir = ws["root"] / "runs" / "ctx-scripted"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "q1", "response": ""},
+            {"id": "q2", "response": "A2"},
+        ]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        ctx_ev = next(ev for ev in events if ev["kind"] == "context_full")
+        assert ctx_ev["question_id"] == "q1"
+        assert ctx_ev["step"] == 2
+        assert ctx_ev["content"] == {"error": "HTTP 413: context window full"}
+        assert ctx_ev["ms"] == 50
+
+        # Remove model_settings from run.json to simulate a legacy run.json; resuming with model_settings=None works
+        meta_path = run_dir / "run.json"
+        legacy = json.loads(meta_path.read_text(encoding="utf-8"))
+        del legacy["model_settings"]
+        meta_path.write_text(json.dumps(legacy, indent=2) + "\n", encoding="utf-8")
+
+        resume_model = models.ScriptedModel(
+            [models.ModelReply(text="A3", usage=models.Usage(8, 2))],
+            name="ctx-model",
+        )
+        meta_done = agent.run_agent(
+            root=ws["root"],
+            model=resume_model,
+            split="dev",
+            store_path=ws["store"],
+            name="ctx-scripted",
+            prompt_path=ws["prompt"],
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_done["answered"] == 3
+        assert meta_done["model_settings"] is None
+        assert len(resume_model.calls) == 1
+        assert resume_model.calls[0][0][1] == {"role": "user", "content": "Q3"}
+
+    def test_invalid_non_dict_model_settings_rejected(self, tmp_path: Path) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}])
+
+        class BadSettingsModel:
+            name = "bad-settings"
+            settings = "not-a-dict"
+
+            def step(
+                self, messages: list[dict[str, Any]], tool_defs: list[dict[str, Any]]
+            ) -> models.ModelReply:
+                return models.ModelReply(text="ok")
+
+        with pytest.raises(agent.AgentError, match="settings"):
+            agent.run_agent(
+                root=ws["root"],
+                model=BadSettingsModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="bad-settings-run",
+                prompt_path=ws["prompt"],
+                toolbox=FakeToolbox(lambda n, a: {}),
+                git_info_fn=_fake_git_info,
+            )
+        assert not (ws["root"] / "runs" / "bad-settings-run").exists()
+
