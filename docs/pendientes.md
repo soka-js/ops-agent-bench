@@ -138,13 +138,12 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
   función que revisa, así que no la comprueba; eso lo hacen las de `TestV2Evidence`.
 - **Por qué no detiene:** las notas que salen son correctas, y a ninguna de las 24 preguntas `two_step` de `v2` le falta ese dato.
 
-### P34. Un `--out` que Windows no puede crear se anota como examen antes de fallar
-- **Dónde:** `scripts/grade.py`. `score_run` anota en `exam_runs.jsonl` y después crea la carpeta. Además, `_canonical_path` no quita el
-  `\\?\` que `resolve()` devuelve a veces.
-- **Caso:** con `results/` ya creada, `score --split exam --confirm-exam --out "results /exam_runs.jsonl"`, con un espacio en medio, no se
-  niega: sale con 1, deja la línea y no escribe `graded.jsonl` ni `summary.json`. Con `results /uno` pasa siempre. Las otras formas de
-  escribir `results` o `exam_runs.jsonl` que se probaron sí se niegan antes de anotar.
-- **Por qué no detiene:** falla con un mensaje, la corrida queda anotada y las respuestas se pueden calificar otra vez, con otra línea.
+### P40. Un `--out` dentro de `exam_runs.jsonl ` o `exam_runs.jsonl.` puede dejar una carpeta con el nombre del registro
+- **Dónde:** `scripts/grade.py`, `score_run`. Windows quita el espacio o el punto del final al crear la carpeta de arriba, y esa carpeta queda.
+- **Caso:** sin `results/` creada, `score --split exam --confirm-exam --out "results/exam_runs.jsonl /x"`, con un espacio antes de la barra, o con un
+  punto. Sale con 1 y no anota nada, pero deja vacía la carpeta `results/exam_runs.jsonl`. Desde ahí todo examen sale con 1, `Permission denied`,
+  hasta que se borra esa carpeta. Con `results/exam_runs.jsonl` ya creado se niega y no deja nada.
+- **Por qué no detiene:** nadie escribiría esa ruta, no se pierde ni se anota nada de más, y el error dice qué ruta estorba.
 
 ### P35. Una respuesta del modelo con `tool_calls=None` se cae sin dejar el evento `error`
 - **Dónde:** `scripts/agent.py`, `_call_model_with_retry`. Ya pasaba antes de la tarea 26.
