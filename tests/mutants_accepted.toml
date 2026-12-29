@@ -942,3 +942,249 @@ ids = [
   "459052148b",  # grade.py _build_parser: other text | "First graded directory" -> 'First graded directory~'
   "6ca04c4ba7",  # grade.py _build_parser: other text | "Second graded directory" -> 'Second graded directory~'
 ]
+
+[[accepted]]
+reason = "Not equivalent: the guard lets 'python -m scripts.lexical_v2' import baseline. It is documented to run as a script, and tests do not notice because they already add scripts/ to sys.path (P38)."
+ids = [
+    "b393d1c368",
+    "ebaa442ce8",
+    "292a2a426c",
+    "dd372a215c",
+]
+
+[[accepted]]
+reason = "Only adds a second copy of scripts/ to sys.path."
+ids = [
+    "ea91359094",
+]
+
+[[accepted]]
+reason = "Differs only when run as a module from a folder that has its own tools.py or baseline.py."
+ids = [
+    "67261dee85",
+]
+
+[[accepted]]
+reason = "Internal sentinel constants (_OTHER_METRIC_SENTINEL, _CO_SENTINEL) are only compared against themselves."
+ids = [
+    "53af2fe48e",
+    "667ec9349f",
+]
+
+[[accepted]]
+reason = "The order of METRIC_NAMES only breaks ties between hits of equal length that overlap in _match_metrics. Observable with other vocabularies; no difference found with the shipped one in 127,212 random phrases."
+ids = [
+    "a6e360289b",
+    "da187447cd",
+    "611dccd8bc",
+    "e087aa3019",
+    "476b5b15a3",
+    "679a7402b8",
+    "edb0319256",
+    "3f191e6776",
+    "03ebd17e32",
+    "6820b6b06c",
+    "a6f83021fb",
+    "0f652ad43c",
+]
+
+[[accepted]]
+reason = "The order of OPERATION_NAMES and ROUNDED_METRICS can only change which of two invalid lists an error names first."
+ids = [
+    "f05e162ce4",
+    "840282c2d8",
+    "20334be2c5",
+    "ecd8cbf240",
+    "2504bfc31e",
+    "228490c7d6",
+    "42e2de27ed",
+    "ce577019e5",
+    "41187cc870",
+    "5d5752ca8d",
+    "e62a499184",
+    "7e2858815e",
+    "ec7146996b",
+    "342762bc8d",
+    "b2d7e69726",
+]
+
+[[accepted]]
+reason = "Alternation order in _MONTH_ALT is equivalent because the month group is followed by a separator before the day/year, so regex backtracking matches full month names regardless of order."
+ids = [
+    "011b1b7e40",
+    "11f23f5405",
+]
+
+[[accepted]]
+reason = "Error-message formatting details (sorting missing/extra keys and diagnostic table_name labels) do not change validation pass/fail behavior."
+ids = [
+    "9c5d020ad4",
+    "bd12389532",
+    "a4626ac4fd",
+    "a36bc6147e",
+]
+
+[[accepted]]
+reason = "Python codecs.lookup normalizes 'utf-8~' to 'utf_8', so reading UTF-8 behaves identically."
+ids = [
+    "1c0f3fd89d",
+]
+
+[[accepted]]
+reason = "Exception tuple order in except clauses is semantically identical."
+ids = [
+    "6d0ac2a627",
+    "b7ed27196c",
+    "2ed08fb58f",
+    "122838ed2b",
+    "82057c3d2f",
+    "4394bf5ca9",
+    "300205805f",
+]
+
+[[accepted]]
+reason = "Differs only if the store has a company whose name is blank. It has none."
+ids = [
+    "2fd9d82dd4",
+]
+
+[[accepted]]
+reason = "Differs only if the store has a CNPJ without its leading zeros. It has none."
+ids = [
+    "b030109183",
+]
+
+[[accepted]]
+reason = "Differs only if the store has a company with CIK 0. It has none."
+ids = [
+    "e2be44b2b8",
+]
+
+[[accepted]]
+reason = "Fast-path early returns, cache bypasses, redundant re-probes, and loop-bound overruns produce identical results."
+ids = [
+    "dd2e66ff1d",
+    "13d1b57730",
+    "b3a8b098df",
+    "a8d5a68b08",
+    "b69bab76b7",
+    "96629628ea",
+    "386c71008f",
+    "a590da48c9",
+    "8afe43cc4b",
+    "08109cae86",
+    "36a6914e6c",
+]
+
+[[accepted]]
+reason = "No difference with the shipped vocabulary; a pattern anchored with '^' would see the leading space."
+ids = [
+    "585aaa26da",
+]
+
+[[accepted]]
+reason = "Not equivalent: a '~' between two company names stops counting as an unknown list item, so a question that was no_answer gets answered (P38)."
+ids = [
+    "cf09fea8fb",
+]
+
+[[accepted]]
+reason = "Not equivalent: a '~' after the last company is stripped, which shows the conjunction that follows and turns an answer into no_answer (P38)."
+ids = [
+    "d5e929367b",
+]
+
+[[accepted]]
+reason = "Not equivalent: when a metric starts right where a step split ends, with no space after ';' or '?', '<' puts it in the earlier step and a two-step question becomes no_answer (P38)."
+ids = [
+    "e79f0e1528",
+]
+
+[[accepted]]
+reason = "Not equivalent: several segments can have a 'highest' word, so any() and all() differ and an answered two-step question can become no_answer (P38)."
+ids = [
+    "90f90c9679",
+]
+
+[[accepted]]
+reason = "Equivalent only while list_conj has a single pattern, as in the shipped vocabulary."
+ids = [
+    "c360489008",
+]
+
+[[accepted]]
+reason = "Order-independent tuple keys, monotonic/non-overlapping sort keys, commutative boolean sums, and symmetric slash/dot date swap produce identical results."
+ids = [
+    "1d134b1502",
+    "5dc82931a8",
+    "324d7f4422",
+    "2c2286dcb7",
+    "b0064ded29",
+    "2860911f5f",
+    "f97d8e0a1e",
+    "5a0f7b6444",
+    "ee2a12c5d4",
+    "0f1eba7b98",
+    "13f43ad27f",
+    "235d30a8fd",
+    "3e2034ae20",
+    "84e8f2aa5c",
+    "c090cb627b",
+]
+
+[[accepted]]
+reason = "Not equivalent: a slash or dot date that is not masked leaves its year in the year list and keeps apart the words around it, so some questions change between answered and no_answer (P38)."
+ids = [
+    "6c576ace9d",
+    "f8b9917896",
+]
+
+[[accepted]]
+reason = "Leaving an unmapped month token unconsumed in add_ymd still fails _MONTH_WORD_RE."
+ids = [
+    "5e2c9c133b",
+]
+
+[[accepted]]
+reason = "ParsedQuestion.is_comparison is ignored by baseline._evaluate_company, and tools.calculate_expression already returns a str."
+ids = [
+    "7caf447d82",
+    "28fede6595",
+]
+
+[[accepted]]
+reason = "ensure_ascii on JSON serialization of ASCII response payloads parses identically via json.loads."
+ids = [
+    "5dcc448720",
+]
+
+[[accepted]]
+reason = "Not equivalent: without UTF-8 stdout, a redirected run whose --out path does not fit in the console code page fails in the last print, after writing the file, with exit code 1 (P38)."
+ids = [
+    "94089073a3",
+    "931304aaef",
+    "cd0d4749d4",
+]
+
+[[accepted]]
+reason = "Differs only when sys.stdout has no reconfigure, as under pythonw."
+ids = [
+    "8ced96eea6",
+]
+
+[[accepted]]
+reason = "Python codecs.lookup reads 'utf-8~' as 'utf_8'."
+ids = [
+    "9cb279b1c7",
+]
+
+[[accepted]]
+reason = "Only changes --help or usage-error text."
+ids = [
+    "5874130dd0",
+    "d3b186a046",
+    "36dd3eb2e7",
+    "d4e7e05885",
+    "ee96784b1c",
+    "1e70a92071",
+]

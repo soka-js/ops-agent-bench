@@ -1,0 +1,360 @@
+# Vocabulary for scripts/lexical_v2.py (ADR 0017).
+# Every regex is compiled with re.IGNORECASE and matched against normalized
+# (casefolded, accent-stripped, single-spaced) text with company names removed.
+
+[metrics]
+total_assets = [
+    '\btotal\s+assets?\b',
+    '\bassets?\s+total\b',
+    '\bcombined\s+assets\b',
+    '\boverall\s+assets\b',
+    '\ball\s+assets\b',
+    '\bbalance\s+sheet\s+(?:total|size|footprint|sum|value)\b',
+    '\btotal\s+balance\s+sheet\b',
+    '\bsize\s+of\s+(?:the\s+|its\s+)?balance\s+sheet\b',
+    '\btotal\s+resources\b',
+    '\basset\s+base\b',
+    '\bgross\s+assets\b',
+    '\b(?:full|total|combined|recorded|carrying|book|overall|entire)?\s*(?:recorded\s+)?(?:value|worth|sum|total|amount)\s+of\s+(?:everything|all(?:\s+(?:the|its))?\s+(?:things|resources|property|holdings|items))[^;?.]{0,70}\b(?:owned|owns|held|holds)\b',
+    '\beverything\s+(?:(?:the\s+(?:company|firm|business|group)|it)\s+)?(?:owned|owns|held|holds)\b[^;?.]{0,60}\b(?:amount(?:ed|s)?\s+to|come\s+to|came\s+to|worth|total(?:ed|s|ing)?|combined|altogether|in\s+total|add(?:ed|s)?\s+up(?:\s+to)?|stand(?:s)?\s+at|stood\s+at|reach(?:ed)?|before\s+(?:any\s+)?(?:debts?|obligations?|liabilities?))\b',
+    '''\ball\s+(?:of\s+)?(?:its\s+|the\s+(?:company|firm)(?:'s)?\s+)?(?:property|holdings|resources|claims)[^;?.]{0,60}\b(?:owned|held|altogether|combined|in\s+total|before\s+(?:any\s+)?(?:debts?|obligations?|liabilities?))\b''',
+]
+
+current_assets = [
+    '(?<!non-)(?<!non\s)(?<!net\s)\b(?:total\s+)?current\s+assets?\b',
+    '\b(?:total\s+)?short[\s-]term\s+assets?\b',
+    '\b(?:total\s+)?near[\s-]term\s+assets?\b',
+    '\b(?:total\s+)?circulating\s+assets?\b',
+    '\b(?:total\s+)?working\s+assets?\b',
+    '\b(?:all\s+)?(?:its\s+)?(?:holdings?|resources?|items?|property|assets?)\s+(?:expected|due|set|likely|scheduled|projected|meant|intended|supposed)\s+to\s+(?:be\s+)?(?:used|sold|realized|converted|turned)[^;?.]{0,70}\b(?:within|in|over)\s+(?:a|one|1|twelve|12|the\s+(?:next|coming))\s+(?:year|twelve\s+months|12\s+months|months)\b',
+    '\b(?:holdings?|resources?)\s+that\s+(?:can|will|should|are\s+expected\s+to)\s+(?:be\s+)?(?:turned\s+into\s+cash|converted\s+(?:in)?to\s+cash|used\s+up|realized)[^;?.]{0,50}\b(?:year|twelve\s+months|12\s+months)\b',
+    '\b(?:everything|all\s+that|what)\s+(?:the\s+(?:company|firm)\s+|it\s+)?(?:owned|held|had)[^;?.]{0,60}\b(?:turn(?:ed)?|convert(?:ed)?|realize[ds]?|use[ds]?)\s+(?:into\s+cash\s+)?within\s+(?:a|one|1|twelve|12|the\s+next)\s+(?:year|twelve\s+months|12\s+months|months)\b',
+]
+
+current_liabilities = [
+    '(?<!non-)(?<!non\s)(?<!net\s)\b(?:total\s+)?current\s+liabilities?\b',
+    '\b(?:total\s+)?short[\s-]term\s+(?:liabilities?|obligations?|debts?)\b',
+    '\b(?:total\s+)?near[\s-]term\s+(?:liabilities?|obligations?|debts?)\b',
+    '\b(?:total\s+)?current\s+(?:obligations?|debts?)\b',
+    '\b(?:all\s+)?(?:the\s+|its\s+)?(?:bills?|debts?|obligations?|amounts?|payments?|liabilities?|everything|what)\b[^;?.]{0,45}\b(?:owed|owes|due|payable|to\s+be\s+(?:paid|settled|repaid|cleared)|had\s+to\s+pay|must\s+pay)\b[^;?.]{0,50}\b(?:within|in|over|during)\s+(?:a|one|1|twelve|12|the\s+(?:next|coming|following))\s+(?:year|twelve\s+months|12\s+months|months)\b',
+]
+
+equity = [
+    '''\b(?:total\s+|consolidated\s+)?(?:(?:stockholders?|shareholders?|owners?)'?s?\s+)?equity\b''',
+    '\bequity\s+attributable\s+to\s+(?:the\s+)?(?:parent|shareholders|stockholders|owners)\b',
+    '\b(?:total\s+|year[\s-]end\s+)?net\s+worth\b',
+    '\b(?:total\s+)?book\s+value(?:\s+of\s+equity)?\b',
+    '\b(?:total\s+)?net\s+assets?\b',
+    '''\b(?:shareholders?|stockholders?|owners?)'?s?\s+(?:funds?|stake|capital|claim)\b''',
+    '\bcapital\s+and\s+reserves\b',
+    '\b(?:what|amount|value|portion|sum|money)\s+(?:was\s+)?(?:left|remained|remaining|left\s+over|belonged|belonging)[^;?.]{0,70}\bafter\s+(?:subtracting|deducting|paying\s+off|taking\s+out|settling)\s+(?:all\s+)?(?:its\s+)?(?:debts?|obligations?|amounts?\s+owed|what\s+it\s+owed|liabilities?)\b',
+    '\beverything\s+(?:it|the\s+(?:company|firm))\s+owned\s+(?:minus|less|after\s+(?:subtracting|deducting))\s+(?:everything\s+(?:it|the\s+(?:company|firm))\s+owed|all\s+(?:its\s+)?(?:debts?|obligations?|liabilities?|amounts?\s+owed))\b',
+    '\b(?:difference|gap)\s+between\s+everything[^;?.]{0,30}\bowned\b[^;?.]{0,30}\band\s+(?:everything|all)[^;?.]{0,30}\bowed\b',
+]
+
+net_income = [
+    '\b(?:consolidated\s+)?net\s+income(?:\s+or\s+loss)?\b',
+    '\bnet\s+income\s+attributable\s+to\s+(?:the\s+)?(?:parent|shareholders|stockholders)\b',
+    '\bnet\s+earnings?\b',
+    '\bnet\s+profit(?:\s+or\s+loss)?\b',
+    '\bnet\s+loss\b',
+    '\bbottom[\s-]?line(?:\s+(?:profit|income|earnings?|result|figure|loss))?\b',
+    '\b(?:profit|earnings?)\s+(?:for\s+the\s+(?:year|period)|after\s+tax(?:es)?)\b',
+    '\b(?:final|overall|full[\s-]?year|annual)\s+(?:profit|loss|gain|result|earnings?|income)\b(?:[^;?.]{0,70}\b(?:after|once)\b[^;?.]{0,60}\b(?:expenses?|costs?|bills?|taxes?)\b)?',
+    '\b(?:profit|loss|money|earnings?|amount)\b[^;?.]{0,45}\b(?:left|kept|remaining|made|earned|cleared|took\s+home)\b[^;?.]{0,50}\b(?:after|once)\b[^;?.]{0,55}\b(?:costs?|expenses?|bills?|taxes?)\b',
+    '\b(?:finished|ended|closed)\s+(?:the\s+year|\d{4})\s+(?:with\s+a\s+(?:final\s+|overall\s+|net\s+)?loss|in\s+the\s+red|losing\s+money|at\s+a\s+loss)\b',
+    '\blost\s+money\b',
+    '\b(?:posted|recorded|reported|had|suffered|incurred)\s+(?:a\s+)?(?:net\s+|final\s+|full[\s-]?year\s+|overall\s+)?loss(?:es)?\b',
+]
+
+operating_cash_flow = [
+    '\b(?:net\s+)?operating\s+cash\s+flows?\b',
+    '\b(?:net\s+)?cash\s+(?:flow\s+)?(?:from|provided\s+by(?:\s+or\s+used\s+in)?|generated\s+(?:by|from))\s+operating\s+activities\b',
+    '\b(?:net\s+)?cash\s+(?:flow\s+)?from\s+(?:core\s+|day[\s-]?to[\s-]?day\s+|regular\s+)?operations\b',
+    '\boperating\s+cash\s+(?:generation|inflow|outflow|surplus|deficit|burn)\b',
+    '\bcash\s+generated\s+(?:by|from)\s+(?:core\s+|regular\s+)?operations\b',
+    '\b(?:ocf|cfo)\b',
+    '\bnet\s+cash\s+(?:inflow|outflow)\s+from\s+operating\s+activities\b',
+    '\b(?:net\s+)?(?:cash|money)\b[^;?.]{0,35}\b(?:brought\s+in|coming\s+in|taken\s+in|generated|produced|created|left\s+over|gained|lost|burned|consumed|used|spent|flow|inflow|outflow|movement)\b[^;?.]{0,45}\b(?:day[\s-]?to[\s-]?day|everyday|regular|ordinary|normal|core|main|running\s+(?:the|its))\s+(?:business|operations?|activities)\b',
+    '\bburned\s+cash\b[^;?.]{0,35}\b(?:business|operations?|operating)\b',
+    '\b(?:spent|paid\s+out|used)\s+more\s+(?:cash|money)\s+than\s+(?:it\s+)?(?:brought|took)\s+in\b[^;?.]{0,45}\b(?:business|operations?|operating)\b',
+]
+
+cash = [
+    '\bcash\s+and\s+cash\s+equivalents?\b',
+    '\bcash\s+(?:balance|holdings|reserves?|position|on\s+hand|and\s+equivalents?)\b',
+    '\bliquid\s+cash\b',
+    '\bcash\s+and\s+(?:short[\s-]term\s+)?(?:bank\s+)?deposits?\b',
+    '\bcash\s+at\s+bank\b',
+    '\bavailable\s+cash\b',
+    '(?<!into\s)(?<!to\s)\b(?:total\s+)?cash\b(?!\s+(?:flow|from|generated|brought|coming|taken|used|provided|burn|outflow|inflow|generation|spent|paid|movement|ratio|dividends?))',
+    '\b(?:money|funds)\s+(?:sitting\s+)?(?:in\s+(?:the\s+)?(?:bank|banks|bank\s+accounts?|till)|on\s+hand|immediately\s+available|ready\s+to\s+(?:use|spend))\b',
+    '\b(?:immediately|readily)\s+(?:available|spendable)\s+(?:money|funds|cash)\b',
+    '\b(?:money|funds)\s+(?:held\s+)?in\s+(?:cash|bank\s+accounts?|checking|deposits?)(?:\s+and\s+(?:very\s+)?short[\s-]term\s+(?:deposits?|investments?|equivalents?))?\b',
+    '\b(?:cash|money)\s+(?:it|the\s+(?:company|firm))\s+(?:had|held|kept)\s+(?:on\s+hand|in\s+(?:the\s+)?bank|available\s+right\s+away)\b',
+]
+
+revenue = [
+    '\bnet\s+revenue\s+from\s+sales(?:\s+of\s+goods\s+and\s+services)?\b',
+    '\b(?:net\s+|total\s+)?revenues?\b',
+    '\b(?:net\s+|total\s+|annual\s+)?sales(?:\s+revenue)?\b',
+    '\btop[\s-]line(?:\s+(?:revenue|sales|figure|income))?\b',
+    '\bturnover\b',
+    '\bgross\s+sales\b',
+    '\bsales\s+of\s+goods\s+and\s+services\b',
+    '\b(?:total\s+)?(?:money|amount|income|receipts)\s+(?:brought\s+in|taken\s+in|collected|received|earned)\s+from\s+(?:customers|clients|selling\s+(?:goods|products|services|its\s+products|its\s+services)|sales\s+to\s+customers)\b',
+    '\b(?:how\s+much|everything|all\s+the\s+money)\s+(?:customers|clients)\s+paid\s+(?:the\s+(?:company|firm)|it)\b',
+    '\b(?:money|proceeds|receipts)\s+from\s+selling\s+(?:its\s+)?(?:goods|products|services)\b',
+    '\b(?:total\s+)?(?:customer|client)\s+(?:sales|billings|receipts)\b',
+]
+
+current_ratio = [
+    '\bcurrent\s+ratio\b',
+    '\bworking\s+capital\s+ratio\b',
+    '\bcurrent[\s-]assets?[\s-]to[\s-]current[\s-]liabilities?\s+ratio\b',
+    '\bratio\s+of\s+(?:total\s+)?(?:current|short[\s-]term)\s+assets?\s+to\s+(?:total\s+)?(?:current|short[\s-]term)\s+(?:liabilities?|obligations?|debts?)\b',
+    '\b(?:total\s+)?(?:current|short[\s-]term)\s+assets?\s+(?:divided\s+by|over|to)\s+(?:total\s+)?(?:current|short[\s-]term)\s+(?:liabilities?|obligations?|debts?)\b',
+    '\bshort[\s-]term\s+(?:liquidity|coverage)\s+ratio\b',
+    '\b(?:how\s+many\s+times(?:\s+over)?|times\s+over|multiple|ratio|extent)\b[^;?.]{0,90}\b(?:holdings?|resources?|items?|assets?|things)\b[^;?.]{0,90}\b(?:year|twelve\s+months|12\s+months)\b[^;?.]{0,40}\b(?:cover(?:ed|s|ing)?|compared\s+(?:to|with)|relative\s+to|against|versus|divided\s+by|over)\b[^;?.]{0,100}\b(?:year|twelve\s+months|12\s+months)\b',
+    '\bcover(?:ed|s|ing)?\b[^;?.]{0,90}\b(?:bills?|obligations?|debts?|owed|due|paid|payable)\b[^;?.]{0,90}\b(?:times\s+over|times|multiple)\b[^;?.]{0,90}\b(?:holdings?|resources?|items?|assets?|things)\b[^;?.]{0,80}\b(?:year|twelve\s+months|12\s+months)\b',
+    '\b(?:holdings?|resources?|assets?|how\s+many\s+times(?:\s+over)?)\b[^;?.]{0,100}\b(?:year|twelve\s+months|12\s+months)\b[^;?.]{0,45}\b(?:cover(?:ed|s|ing)?|relative\s+to|divided\s+by|compared\s+(?:to|with)|over)\b[^;?.]{0,100}\b(?:year|twelve\s+months|12\s+months)\b',
+]
+
+return_on_assets = [
+    '\breturn\s+on\s+(?:total\s+)?assets?\b',
+    '\broa\b',
+    '\b(?:net\s+)?(?:income|profit|earnings?)[\s-]to[\s-](?:total\s+)?assets?\s+ratio\b',
+    '\bratio\s+of\s+(?:net\s+)?(?:income|profit|earnings?)\s+to\s+(?:total\s+)?assets?\b',
+    '\b(?:net\s+)?(?:income|profit|earnings?)\s+(?:over|divided\s+by|as\s+a\s+(?:share|fraction|percentage|proportion)\s+of)\s+(?:total\s+)?assets?\b',
+    '\basset\s+profitability\b',
+    '\breturn\s+on\s+total\s+resources\b',
+    '\bprofit\s+per\s+(?:dollar|real|unit)\s+of\s+(?:total\s+)?assets?\b',
+    '\b(?:final\s+)?(?:profit|earnings?|money\s+made|what\s+(?:it|the\s+(?:company|firm))\s+(?:made|kept|cleared))[^;?.]{0,80}\b(?:per\s+(?:dollar|real|unit)\s+of|relative\s+to|compared\s+(?:to|with)|as\s+a\s+(?:share|fraction|proportion|percentage)\s+of|divided\s+by|for\s+every\s+(?:dollar|real|unit)\s+of)\s+(?:everything|all)[^;?.]{0,50}\bowned\b',
+    '\b(?:how\s+much\s+(?:final\s+)?(?:profit|money)|what\s+(?:fraction|share|proportion|return))[^;?.]{0,80}\b(?:generated|earned|made|produced|cleared)\s+(?:for\s+each|for\s+every|per|from\s+each|out\s+of\s+every)\s+(?:dollar|real|unit)\s+of\s+(?:everything|all)[^;?.]{0,50}\bowned\b',
+    '\b(?:share|fraction|proportion|percentage)\s+of\s+everything[^;?.]{0,50}\bowned\b[^;?.]{0,60}\b(?:earned|made|generated|turned\s+into|came\s+back)\s+as\s+(?:final\s+)?(?:profit|earnings?|gain)\b',
+]
+
+equity_ratio = [
+    '''\b(?:(?:shareholders?|stockholders?)'?s?\s+)?equity\s+ratio\b''',
+    '''\b(?:(?:shareholders?|stockholders?)'?s?\s+)?equity[\s-]to[\s-](?:total\s+)?assets?\s+ratio\b''',
+    '\bnet[\s-]worth[\s-]to[\s-](?:total\s+)?assets?\s+ratio\b',
+    '\bbook[\s-]value[\s-]to[\s-](?:total\s+)?assets?\s+ratio\b',
+    '''\bratio\s+of\s+(?:(?:shareholders?|stockholders?)'?s?\s+)?(?:equity|net\s+worth|net\s+assets?)\s+to\s+(?:total\s+)?assets?\b''',
+    '\b(?:equity|net\s+worth|net\s+assets?)\s+(?:over|divided\s+by|as\s+a\s+(?:share|fraction|proportion|percentage)\s+of)\s+(?:total\s+)?assets?\b',
+    '''\b(?:equity|(?:shareholders?|stockholders?|owners?)'?s?)\s+(?:funding|financing|solvency)\s+(?:ratio|share|proportion)\b''',
+    '\bproprietary\s+ratio\b',
+    '\bcapitalization\s+ratio\b',
+    '\b(?:share|fraction|proportion|portion|part|percentage)\s+of\s+(?:everything|all)[^;?.]{0,70}\bowned\b[^;?.]{0,70}\b(?:remained|remaining|left|belonged|belonging|goes|going|funded\s+by|financed\s+by)[^;?.]{0,70}\b(?:shareholders?|stockholders?|owners?)[^;?.]{0,80}\b(?:after\s+(?:deducting|subtracting|taking\s+out|paying\s+off|all)|debts?|obligations?|owed|liabilities?)\b',
+    '\b(?:share|fraction|proportion|portion|part|percentage)\s+of\s+(?:everything|all)[^;?.]{0,70}\bowned\b[^;?.]{0,70}\b(?:funded|financed|backed)\s+by\s+(?:its\s+|the\s+)?(?:owners?|shareholders?|stockholders?)\b',
+    '\b(?:how\s+much\s+of|what\s+part\s+of)\s+everything[^;?.]{0,50}\bowned\b[^;?.]{0,60}\b(?:belonged|remained|was\s+left)\s+(?:to|for)\s+(?:its\s+|the\s+)?(?:owners?|shareholders?|stockholders?)[^;?.]{0,70}\bafter\b[^;?.]{0,60}\b(?:debts?|obligations?|owed|liabilities?)\b',
+]
+
+net_margin = [
+    '\bnet\s+(?:profit\s+|income\s+|earnings?\s+)?margin\b',
+    '(?<!gross\s)(?<!operating\s)(?<!ebitda\s)(?<!ebit\s)(?<!pre-tax\s)(?<!pretax\s)\bprofit\s+margin\b',
+    '\b(?:net\s+)?(?:income|profit|earnings?)[\s-]to[\s-](?:net\s+)?(?:revenue|sales)\s+ratio\b',
+    '\bratio\s+of\s+(?:net\s+)?(?:income|profit|earnings?)\s+to\s+(?:net\s+)?(?:revenue|sales)\b',
+    '\breturn\s+on\s+(?:net\s+)?(?:sales|revenue)\b',
+    '\bros\b',
+    '\bbottom[\s-]line\s+margin\b',
+    '\b(?:share|fraction|proportion|portion|part|percentage|cents?|amount)\s+of\s+(?:(?:every|each)\s+(?:dollar|real|unit)\s+(?:of|in)\s+)?(?:sales|revenue|money\s+(?:brought|taken)\s+in\s+from\s+(?:customers|sales)|customer\s+payments?|what\s+customers\s+paid)[^;?.]{0,80}\b(?:kept|keep(?:s|ing)?|remained|remain(?:s|ing)?|left|turned\s+into|turn(?:s|ing)?\s+into|ended\s+up\s+as|cleared|clear(?:s|ing)?)[^;?.]{0,60}\b(?:profit|earnings?|after\s+(?:all\s+)?(?:costs?|expenses?|taxes?))\b',
+    '\b(?:how\s+much\s+(?:final\s+)?profit|what\s+(?:fraction|share|proportion))\s+(?:the\s+(?:company|firm)\s+|it\s+)?(?:kept|keep(?:s)?|cleared|made|earned)[^;?.]{0,60}\b(?:per|for\s+every|for\s+each|out\s+of\s+every)\s+(?:dollar|real|unit)\s+(?:of\s+)?(?:sales|revenue|collected\s+from\s+customers|brought\s+in\s+from\s+customers)\b',
+    '\b(?:final\s+)?profit[^;?.]{0,50}\b(?:as\s+a\s+(?:share|fraction|proportion|percentage)\s+of|relative\s+to|divided\s+by|over)\s+(?:(?:net\s+|total\s+)?(?:sales|revenue)|(?:money|receipts)\s+(?:brought\s+in\s+)?from\s+(?:customers|selling))\b',
+]
+
+asset_growth = [
+    '\b(?:total\s+)?assets?\s+growth(?:\s+rate)?\b',
+    '\bgrowth\s+(?:rate\s+)?(?:in|of)\s+(?:total\s+)?assets?\b',
+    '\bbalance\s+sheet\s+(?:growth|expansion)(?:\s+rate)?\b',
+    '\b(?:rate\s+of\s+|percentage\s+|annual\s+|year[\s-]over[\s-]year\s+)?(?:growth|expansion|increase|change)\s+(?:rate\s+)?(?:in|of)\s+(?:total\s+assets?|the\s+balance\s+sheet|balance\s+sheet\s+size|asset\s+base)\b',
+    '\b(?:total\s+)?assets?\s+(?:expansion|increase)\s+rate\b',
+    '\byear[\s-]over[\s-]year\s+(?:change|growth|increase)\s+in\s+(?:total\s+)?assets?\b',
+    '\b(?:by\s+what\s+(?:fraction|proportion|percentage|rate)|how\s+fast|how\s+much\s+in\s+(?:relative|proportional|percentage)\s+terms)[^;?.]{0,60}\b(?:everything|all)[^;?.]{0,40}\bowned\b[^;?.]{0,50}\b(?:grew|grow|expanded|increased|changed|rose|shrank)\b',
+    '\b(?:relative|proportional|percentage|fractional)\s+(?:growth|increase|expansion|change)\s+(?:in|of)\s+(?:everything|all)[^;?.]{0,50}\bowned\b',
+    '\b(?:everything|all)[^;?.]{0,40}\bowned\b[^;?.]{0,50}\b(?:grew|expanded|increased|changed)\s+(?:relative\s+to|compared\s+(?:to|with)|over|from)\s+(?:a\s+year\s+earlier|the\s+prior\s+year|the\s+previous\s+year|one\s+year\s+earlier|\d{4})\b',
+    '\b(?:rate\s+at\s+which|pace\s+at\s+which)\s+(?:everything|all)[^;?.]{0,40}\bowned\b[^;?.]{0,40}\b(?:grew|expanded|increased|changed)\b',
+]
+
+[operations]
+highest = [
+    '\bhighest\b',
+    '\blargest\b',
+    '\bbiggest\b',
+    '\bgreatest\b',
+    '\bmaximum\b',
+    '\bwidest\b',
+    '\bfastest\b',
+    '\btop\b(?!\s*[-]?\s*(?:line|of)\b)',
+    '(?<!at\s)\bmost\b(?!\s+(?:recent|of)\b)',
+    '\bleader\b',
+    '\bled\b',
+    '\bleading\b',
+    '\btopped\b',
+    '\bstrongest\b',
+    '\bbest\b(?!\s+(?:regards?|wishes?)\b)',
+    '\bmax\b',
+    '\bpeak\b',
+    '\bnumber\s+one\b',
+    '\b(?:came\s+in|finished|placed|ranked)\s+first\b',
+    '\bcame\s+out\s+on\s+top\b',
+    '\boutperformed\b',
+]
+
+count = [
+    '\bhow\s+many\b(?!\s+(?:times|multiples?|dollars?|cents?|reais|units?|percent|percentage)\b)',
+    '\bcount\b(?!\s+as\b)',
+    '\btally\b',
+    '\bnumber\s+of\s+(?:companies|firms|businesses|peers|names|entities|issuers|them|these|those)\b',
+]
+
+negative = [
+    '\bnegative\b',
+    '\bbelow\s+zero\b',
+    '\bless\s+than\s+zero\b',
+    '\bunder\s+zero\b',
+    '\bsub[\s-]?zero\b',
+    '\bin\s+the\s+red\b',
+    '(?<!\bor\s)\bloss(?:es)?\b',
+    '\blost\s+money\b',
+    '\blosing\s+money\b',
+    '\bunprofitable\b',
+    '\bnet\s+outflow\b',
+    '\bcash\s+outflow\b',
+    '\bburned\s+cash\b',
+    '\bcash\s+burn\b',
+    '\bconsumed\s+cash\b',
+    '\bdrained\s+cash\b',
+    '\bdeficit\b',
+    '\bspent\s+more\s+(?:cash|money)\s+than\b',
+    '\bpaid\s+out\s+more\s+(?:cash|money)\s+than\b',
+    '\bused\s+more\s+cash\s+than\b',
+    '\bmore\s+went\s+out\s+than\s+came\s+in\b',
+]
+
+decline = [
+    '\bshrank\b',
+    '\bshrink(?:s|ing)?\b',
+    '\bcontract(?:ed|s|ing|ion)\b',
+    '\bdeclin(?:ed|es|ing|e)\b',
+    '\bfell\b',
+    '\bdrop(?:ped|ping|s)?\b',
+    '\bdecreas(?:ed|es|ing|e)\b',
+]
+
+restated = [
+    '\bfiling\s+revision\b',
+    '\b(?:by\s+how\s+much|how\s+much)\b[^;?.]{0,70}\b(?:restat(?:ed|e|es|ing)|revis(?:ed|e|es|ing))\b',
+    '\b(?:change|changed|difference|shift|adjustment|gap|delta|revision|restatement)\b[^;?.]{0,120}\b(?:2024\s+(?:annual\s+)?(?:filing|report|dfp|statement|submission)[^;?.]{0,80}2025\s+(?:annual\s+)?(?:filing|report|dfp|statement|submission)|2025\s+(?:annual\s+)?(?:filing|report|dfp|statement|submission)[^;?.]{0,80}2024\s+(?:annual\s+)?(?:filing|report|dfp|statement|submission))\b',
+    '\b(?:change|changed|difference|shift|adjustment|gap|delta|revision|restatement)\b[^;?.]{0,90}\bbetween\s+(?:the\s+)?(?:two|both|prior|earlier|old(?:er)?|original|first|previous|new(?:er)?|latest|later)\s+(?:annual\s+)?(?:filings?|reports?|dfps?|statements?|submissions?)\b',
+    '\b(?:change|changed|difference|shift|adjustment|gap|delta)\b[^;?.]{0,80}\b(?:previously|originally)\s+reported\b',
+]
+
+filing_ref = [
+    '\b(?:19|20)\d{2}\s+(?:annual\s+)?(?:filing|report|dfp|statement|submission)\b',
+]
+
+two_step = [
+    '\b(?:what|how\s+much)\s+(?:was|were)\s+its\b',
+    '''\b(?:that|the\s+winning)\s+(?:company|firm|entity|business)'s\b''',
+    '\bfor\s+that\s+(?:company|firm|one|entity|business)\b',
+    '\bfor\s+the\s+(?:highest|largest|biggest|greatest|top|leader)\s*,',
+    '\b(?:of|for)\s+the\s+(?:company|firm|one|entity|business)\s+with\b',
+    '\b(?:of|for)\s+whichever\b',
+    '\b(?:of|for)\s+the\s+(?:highest|largest|biggest|greatest|top|leading)\s+(?:company|firm|one|entity|business)\b',
+    '\b(?:and\s+)?then\s+(?:report|give|tell|find|pull|show|provide)\b',
+    '\band\s+(?:what\s+(?:was|were|share|fraction|proportion)|give|report|tell|find|show)\b',
+    '\b(?:give|report|tell|find|show)\s+(?:me\s+)?its\b',
+]
+
+step_split = [
+    '[;.?]',
+    ',\s+(?:and|then)\b',
+    '\bthen\b',
+    '(?=\b(?:of|for)\s+(?:the\s+(?:company|firm|one|entity|business|highest|largest|biggest|greatest|top|leading|winner|leader)|whichever)\b)',
+    '\b(?:for|of)\s+the\s+(?:highest|largest|biggest|greatest|top|leader)\s*,',
+]
+
+other_metric = [
+    '\b(?:non[\s-]?current|long[\s-]term|intangible|fixed|tangible|operating|financial|deferred\s+tax)\s+(?:assets?|liabilities?)\b',
+    '\bnet\s+current\s+(?:assets?|liabilities?)\b',
+    '\bworking\s+capital\b(?!\s+ratio\b)',
+    '\btotal\s+liabilities\b',
+    '\b(?:total|net|long[\s-]term)\s+debt\b',
+    '\breturn\s+on\s+(?:equity|invested\s+capital|capital(?:\s+employed)?)\b',
+    '\b(?:roe|roic|roce|ebitda|ebit|eps|dps|pe\s+ratio)\b',
+    '\bdebt[\s-]to[\s-](?:equity|assets?|capital)(?:\s+ratio)?\b',
+    '''\b(?:liabilities?|debt)\s+(?:to|over|divided\s+by|and)\s+(?:(?:stockholders?|shareholders?)'?s?\s+)?equity\b''',
+    '\bequity\s+multiplier\b',
+    '\b(?:cost|costs?)\s+of\s+(?:revenue|sales|goods\s+sold|services)\b',
+    '\bcogs\b',
+    '\b(?:deferred|unearned)\s+revenue\b',
+    '\bsales\s+and\s+(?:marketing|general|administrative)(?:\s+expense)?\b',
+    '\b(?:revenue|sales|net\s+income|income|earnings?|profit|equity|cash(?:\s+flow)?|current\s+assets?|current\s+liabilities?)\s+(?:growth|expansion)(?:\s+rate)?\b',
+    '\b(?:growth|expansion)\s+(?:rate\s+)?(?:in|of)\s+(?:revenue|sales|net\s+income|earnings?|profit|equity|cash|operating\s+cash\s+flow)\b',
+    '\b(?:asset|assets?|inventory|receivables?|payables?|working\s+capital)\s+turnover\b',
+    '\b(?:gross|operating|ebitda|ebit|pre[\s-]?tax|before[\s-]?tax|contribution)\s+(?:profit\s+|income\s+)?margin\b',
+    '\b(?:gross|operating|pre[\s-]?tax)\s+(?:profit|income|earnings?|loss)\b',
+    '\b(?:cash|quick|acid[\s-]?test|interest\s+coverage|debt|leverage|payout|retention)\s+ratio\b',
+    '\b(?:restricted|pledged|escrow|free)\s+cash(?:\s+flow)?\b',
+    '\bfcf\b',
+    '\bcash\s+dividends?\b',
+    '\b(?:investing|financing)\s+cash\s+flows?\b',
+    '\bcash\s+(?:flow\s+)?(?:from|used\s+in|provided\s+by)\s+(?:investing|financing)\b',
+    '\baverage\s+(?:total\s+)?(?:assets?|current\s+assets?|current\s+liabilities?|equity|net\s+worth|cash|revenue|sales|net\s+income|invested\s+capital)\b',
+    '\bper\s+(?:diluted\s+|basic\s+)?share\b',
+    '\b(?:market\s+cap(?:italization)?|enterprise\s+value|dividend\s+yield|price[\s-]to[\s-](?:earnings?|book|sales))\b',
+]
+
+non_year_end = [
+    '\bq[1-4]\b',
+    '\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter\b',
+    '\bquarterly\b',
+    '\b(?:first|second|1st|2nd)\s+half\b',
+    '\bh[12]\s+(?:19|20)\d{2}\b',
+    '\b(?:semi[\s-]?annual|six[\s-]month|half[\s-]year)\b',
+    '\bmid[\s-]?(?:year|(?:19|20)\d{2})\b',
+    '\b(?:start|beginning|opening)\s+of\s+(?:the\s+year|(?:19|20)\d{2})\b',
+    '\binterim\b',
+    '\b(?:one|1|two|2|three|3|a)\s+years?\s+(?:before|earlier\s+than|prior\s+to|ago|after)\b',
+    '\bprior\s+to\s+(?:the\s+)?(?:end|close)\s+of\b',
+]
+
+unsupported = [
+    '\b(?:second|third|fourth|fifth|2nd|3rd|4th|5th|next)[\s-]+(?:highest|largest|biggest|greatest|most|top|best|strongest|widest|fastest)\b',
+    '\brunner[\s-]?up\b',
+    '\b(?:excluding|except(?:\s+for)?|other\s+than|apart\s+from|aside\s+from|leaving\s+out|ignoring|omitting)\b',
+    '\b(?:not|never|no)\s+(?:the\s+)?(?:highest|largest|biggest|greatest|most|top|leader|leading)\b',
+    '''\b(?:did\s+not|didn'?t|do\s+not|don'?t|were\s+not|weren'?t|was\s+not|wasn'?t|non[\s-]?negative|avoid(?:ed|ing|s)?)\b''',
+    '\bnot\s+(?:negative|in\s+the\s+red|unprofitable|losing|a\s+loss)\b',
+    '\b(?:without|had\s+no|with\s+no)\s+(?:a\s+)?(?:net\s+|final\s+)?(?:loss|negative|deficit|outflow)\b',
+    '\bnever\s+(?:had|posted|recorded|lost|negative)\b',
+    '\b(?:more|greater|larger|higher|bigger|worse|less|smaller|lower|fewer)\s+than\s+(?!zero\b|0\b(?![.,\d]))(?:\$|r\$)?\s*-?\d',
+    '\b(?:above|over|exceed(?:ing|ed|s)?|at\s+least|at\s+most|below|under)\s+(?!zero\b|0\b(?![.,\d])|(?:19|20)\d{2}\b)(?:\$|r\$)?\s*-?\d',
+    '[<>]=?\s*(?!0\b(?![.,\d]))-?\d',
+    '\b(?:parent[\s-]?only|standalone|stand[\s-]?alone|unconsolidated|non[\s-]?consolidated|separate\s+(?:financial\s+)?statements?)\b',
+    '\bindividual\s+(?:statement|filing|dfp|balance|assets?|equity|net\s+income|revenue|cash)\b',
+    '\bby\s+how\s+many\s+(?:dollars?|reais|usd|brl)\b',
+    '\bdollar\s+(?:change|increase|decrease|growth|drop)\b',
+    '^\s*(?:did|does|do|was|were|is|are|has|have)\b',
+    '\b(?:old(?:er)?|prior|earlier|original|first|2024)\b[^;?.]{0,30}\bminus\b[^;?.]{0,30}\b(?:new(?:er)?|later|latest|second|2025)\b',
+    '\bsubtract(?:ing)?\s+(?:the\s+)?(?:new(?:er)?|later|latest|2025)\b[^;?.]{0,40}\bfrom\s+(?:the\s+)?(?:old(?:er)?|prior|earlier|original|2024)\b',
+]
+
+non_restated_reject = [
+    '\b(?:originally|previously)\s+(?:reported|filed|shown)\b',
+    '\bin\s+the\s+2024\s+(?:annual\s+)?(?:filing|report|dfp)\b',
+    '\b(?:change|increase|decrease|drop|rise)\s+in\s+(?:cash|total\s+assets?|current\s+assets?|current\s+liabilities?|equity|net\s+income|revenue|sales|operating\s+cash\s+flow)\b',
+    '\bhow\s+much\s+did\b[^;?.]{0,50}\b(?:grow|increase|decrease|rise|fall|drop|shrink|change|decline)\b',
+]
+
+restated_reject = [
+    '\b(?:by\s+what\s+percent(?:age)?|what\s+percent(?:age)?|percent(?:age)?\s+(?:change|difference|revision|restatement|increase|decrease)|in\s+percent(?:age)?\s+terms)\b',
+]
+
+list_intro = [
+    '\b(?:among|between|out\s+of|of|compare|comparing|from)\b',
+]
+
+list_conj = [
+    '\b(?:and|or|vs\.?|versus|against)\b',
+]
