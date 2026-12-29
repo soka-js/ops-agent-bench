@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = "tests/mutants_accepted.toml"
 COPIED = ("scripts", "tests", "config", "prompts", "pyproject.toml")
-TIMEOUT_SECONDS = 180
+TIMEOUT_SECONDS = 60  # a change can leave a loop that never ends and keeps taking memory
 
 COMPARE = {
     ast.Eq: "!=", ast.NotEq: "==", ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">",

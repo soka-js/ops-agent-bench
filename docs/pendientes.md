@@ -154,3 +154,30 @@ Errores reales que no detienen una etapa (ADR 0014, N5). Cada uno trae el caso q
 ### P36. Dos `house_rules.md` raros que el agente no trata al pie de la letra
 - **Caso:** si el archivo trae CRLF, el mensaje lleva LF. Si solo trae la marca BOM y un salto de línea, no se toma por vacío.
 - **Por qué no detiene:** `.gitattributes` obliga a LF, el archivo de hoy no tiene CR ni BOM, y `run.json` guarda la huella de sus bytes.
+
+## Línea base ajustada
+
+### P37. Preguntas que `lexical_v2` contesta mal en vez de decir "no se puede"
+Las encontró Claude Code con preguntas inventadas para hacerla fallar, antes de medir las 20 reservadas. Son 24 de esas, no una tasa de error.
+- **Cambio entre presentaciones:** `By what amount was the 2024 total assets of X revised in the 2025 filing?` y pedir las dos cifras en una frase y la
+  diferencia en la siguiente dan la cifra de 2024, no el cambio. Antes del segundo ajuste las contestaba bien. Y si se pide la cifra de la presentación
+  vieja, a veces da la nueva.
+- **Cifras que no son de las trece** y contienen el nombre de una: `other current assets`, `minority equity`, `revenue per employee`, `private equity`.
+- **Fechas que no son un cierre de año:** `2025/06/30`, `early 2025`, `nine months into 2025`.
+- **Comparaciones:** `neither the highest nor the lowest`, `anything but the highest`.
+- **Por qué no detiene:** se usaron los dos ajustes que permite el ADR 0017 (A5), y corregirlas sería el tercero. La medición las cuenta como
+  equivocadas. Si el examen trae preguntas así, favorece al agente: se declara.
+
+### P38. Trece cambios aceptados de `lexical_v2` que sí dan otro resultado
+- **Dónde:** `tests/mutants_accepted.toml`. Un subagente leyó las 101 razones y Claude Code repitió los casos. Las 13 decían que el resultado era el
+  mismo. La razón ya dice qué cambia, pero ninguna prueba lo nota.
+- **Casos:** `…highest total assets in 2025;net income for it?`, sin espacio después del punto y coma; un `~` entre dos empresas o después de la
+  última; dos frases con `highest`; una fecha con barras escrita con cifras de otro alfabeto; `python -m scripts.lexical_v2`; y un `--out` con letras que
+  no caben en la consola.
+- **Por qué no detiene:** el programa de hoy contesta bien, menos en uno: `A, B ~ and Zeta?` ignora a la empresa que no conoce, como en P37.
+
+### P39. Dos límites de `lexical_v2` que el almacén de hoy no alcanza
+- **Más de 50 empresas con el mismo trozo de nombre:** `find_company` da 50. Si la que se pide queda fuera y otra se llama como un trozo de su
+  nombre, contesta con la otra. En el almacén hay 6.472 nombres, uno solo pasa de 50, y la empresa pedida siempre sale.
+- **Una razón de 1e24 o más** se cae al redondear, con `InvalidOperation`. La mayor posible entre dos cifras de un mismo informe es 3,4e16.
+- **Por qué no detiene:** ningún dato de hoy lo provoca. Hay que volver a medirlo si cambia el almacén.

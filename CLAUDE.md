@@ -91,8 +91,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 ## Estado (2026-12-28)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
-- `main` tiene todo lo aprobado. Copia en un repositorio **privado** de GitHub (ADR 0017, A9): al cerrar una tarea se suben `main` y la
-  rama de trabajo. Nunca `--force`, y no se hace público sin el sí de SOKA.
+- `main` tiene todo lo aprobado. **Falta hacer la copia** en un repositorio privado de GitHub (ADR 0017, A9). Cuando exista, al cerrar una
+  tarea se suben `main` y la rama de trabajo. Nunca `--force`, y no se hace público sin el sí de SOKA.
 - Diseño del banco de pruebas aprobado: [ADR 0007](docs/adr/0007-banco-de-pruebas.md),
   [ADR 0008](docs/adr/0008-especificacion-del-banco.md) y
   [ADR 0009](docs/adr/0009-generacion-del-banco.md).

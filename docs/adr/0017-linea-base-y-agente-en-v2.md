@@ -24,6 +24,10 @@ V8 permitía ajustar `lexical` con las 60. Medirla con las mismas preguntas con 
   033, 036, 042, 043, 045, 056, 059 y 060: 7 `usual`, 6 `other_name` y 7 `described`, con los nueve tipos.
   - Se ajusta dos veces como máximo, igual que decía V8. Las 20 se miden **una sola vez, al final**. Después `lexical_v2` no cambia.
   - El agente se ajusta con las mismas 40.
+  - Los dos ajustes se usaron el 2026-12-28. El segundo corrigió casi todo lo que encontró la revisión, pero dejó mal contestadas dos formas claras de
+    pedir un cambio entre presentaciones (P37). No se corrigen: sería un tercer ajuste.
+  - **Arreglar una caída no es un ajuste** si el cambio solo la convierte en "no se puede" y ninguna otra respuesta cambia. Se usó una vez, con los
+    años escritos con cifras de otro alfabeto. Claude lo comprobó con 200.000 preguntas inventadas: 85 caídas antes, 0 después, y el resto igual.
 - **A6. Quien ajusta no ve cómo se escribió el examen.** Trabaja en una carpeta donde no están las 20, ni las instrucciones y la tabla de nombres
   de quien escribió las preguntas, ni los programas que las comprueban. Tiene las 40, las reglas de la casa y lo que sepa de finanzas.
 - **A7. Lo que no se entiende se contesta "no se puede".** Un dato dañado sí detiene la corrida.
@@ -52,5 +56,5 @@ V8 permitía ajustar `lexical` con las 60. Medirla con las mismas preguntas con 
 Pendiente. Lo llena la tarea 26, con la huella de los dos archivos de `lexical_v2`.
 
 ## Estado
-aprobada 2026-12-28. SOKA eligió A5 y A9 entre las opciones de la revisión de la tarea 25. El resto lo aprueba al pedir la tarea 26, antes de
+aprobada 2026-12-28, y A5 completada ese mismo día, antes de medir las 20. SOKA eligió A5 y A9 entre las opciones de la revisión de la tarea 25. El resto lo aprueba al pedir la tarea 26, antes de
 ajustar.
