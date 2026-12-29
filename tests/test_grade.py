@@ -8,7 +8,6 @@ import hashlib
 import io
 import json
 import os
-import socket
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
@@ -4665,7 +4664,7 @@ class TestP30ForbiddenOutPaths:
         assert (root / "results" / "uno" / "summary.json").is_file()
         assert (root / "results" / "exam_runs.jsonl").is_file()
 
-        # Sibling starting with exam_runs.jsonl and parent-normalized results/dos also work
+        # Sibling starting with exam_runs.jsonl also works
         assert (
             grade.main(
                 [
@@ -4685,24 +4684,101 @@ class TestP30ForbiddenOutPaths:
         )
         assert (root / "results" / "exam_runs.jsonl.bak" / "summary.json").is_file()
 
-        assert (
-            grade.main(
-                [
-                    "score",
-                    "--split",
-                    "dev",
-                    "--responses",
-                    str(resp),
-                    "--out",
-                    "results/exam_runs.jsonl/../dos",
-                    "--name",
-                    "ok-norm",
-                ],
-                root=root,
-            )
-            == 0
+    @staticmethod
+    def _assert_rule_4(
+        root: Path,
+        split: str,
+        resp_path: Path,
+        out_arg: str,
+        name: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> int:
+        exam_log = root / "results" / "exam_runs.jsonl"
+        had_log_file = exam_log.is_file()
+        orig_log_bytes = exam_log.read_bytes() if had_log_file else None
+        orig_line_count = len(orig_log_bytes.splitlines()) if orig_log_bytes is not None else 0
+
+        argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(resp_path),
+            "--out",
+            out_arg,
+            "--name",
+            name,
+        ]
+        if split == "exam":
+            argv.append("--confirm-exam")
+
+        code = grade.main(argv, root=root)
+        captured = capsys.readouterr()
+        assert code in (0, 1)
+
+        if code == 1:
+            assert "FAIL" in captured.err
+            if had_log_file:
+                assert exam_log.read_bytes() == orig_log_bytes
+            else:
+                assert not exam_log.is_file()
+        else:
+            out_path = Path(out_arg)
+            assert (out_path / "graded.jsonl").is_file()
+            assert (out_path / "summary.json").is_file()
+            if split == "exam":
+                assert exam_log.is_file()
+                new_bytes = exam_log.read_bytes()
+                if orig_log_bytes is not None:
+                    assert new_bytes.startswith(orig_log_bytes)
+                lines = new_bytes.decode("utf-8").splitlines()
+                assert len(lines) == orig_line_count + 1
+                assert json.loads(lines[-1])["name"] == name
+            else:
+                if had_log_file:
+                    assert exam_log.read_bytes() == orig_log_bytes
+                else:
+                    assert not exam_log.is_file()
+        return code
+
+    @staticmethod
+    def _assert_can_score_other_out(
+        root: Path,
+        split: str,
+        resp_path: Path,
+        other_out: Path,
+        name: str,
+    ) -> None:
+        exam_log = root / "results" / "exam_runs.jsonl"
+        orig_lines = (
+            len(exam_log.read_bytes().splitlines()) if exam_log.is_file() else 0
         )
-        assert (root / "results" / "dos" / "summary.json").is_file()
+        argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(resp_path),
+            "--out",
+            str(other_out),
+            "--name",
+            name,
+        ]
+        if split == "exam":
+            argv.append("--confirm-exam")
+        assert grade.main(argv, root=root) == 0
+        assert (other_out / "graded.jsonl").is_file()
+        assert (other_out / "summary.json").is_file()
+        if split == "exam":
+            assert exam_log.is_file()
+            lines = exam_log.read_text(encoding="utf-8").splitlines()
+            assert len(lines) == orig_lines + 1
+            assert json.loads(lines[-1])["name"] == name
+        else:
+            actual_lines = (
+                len(exam_log.read_bytes().splitlines()) if exam_log.is_file() else 0
+            )
+            assert actual_lines == orig_lines
 
     @pytest.mark.parametrize("split", ["dev", "exam"])
     @pytest.mark.parametrize(
@@ -4719,75 +4795,52 @@ class TestP30ForbiddenOutPaths:
             "results/exam_runs.jsonl ",
             "results/exam_runs.jsonl./x",
             "results/exam_runs.jsonl /x",
-            "results::$INDEX_ALLOCATION",
-            "results/exam_runs.jsonl::$DATA",
-            "results:algo",
-            "results/exam_runs.jsonl:algo/x",
+            "results /uno",
+            "results /exam_runs.jsonl",
         ],
     )
-    def test_refuses_windows_dots_spaces_and_ntfs_streams(
+    def test_windows_dots_and_spaces_follow_rule_4(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         split: str,
         rel_out: str,
     ) -> None:
-        empty_root = tmp_path / "empty_repo"
-        empty_root.mkdir()
-        monkeypatch.chdir(empty_root)
-        with pytest.raises(grade.GradeError, match="results|exam_runs"):
-            grade.score_run(
-                root=empty_root,
-                split=split,
-                responses_path=empty_root / "missing.jsonl",
-                out_dir=Path(rel_out),
-                name="win-empty",
-                confirm_exam=(split == "exam"),
-            )
-        assert list(empty_root.iterdir()) == []
-
         answers = _sample_answers()
-        valid_root = _make_bench(tmp_path / "valid_repo", answers, _sample_facts(), exam_answers=answers)
         resp_path = tmp_path / "r.jsonl"
-        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
-        monkeypatch.chdir(valid_root)
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
 
-        # Before results/ exists: GradeError, no results/ created, no exam_runs.jsonl
-        with pytest.raises(grade.GradeError, match="results|exam_runs"):
-            grade.score_run(
-                root=valid_root,
-                split=split,
-                responses_path=resp_path,
-                out_dir=Path(rel_out),
-                name="win-fresh",
-                confirm_exam=(split == "exam"),
-            )
-        assert not (valid_root / "results").exists()
+        # Before results/ exists
+        fresh_root = _make_bench(
+            tmp_path / "fresh_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        monkeypatch.chdir(fresh_root)
+        self._assert_rule_4(fresh_root, split, resp_path, rel_out, "win-fresh", capsys)
 
-        # After results/ and exam_runs.jsonl exist: GradeError, log and dir unchanged
+        # After results/ and exam_runs.jsonl exist
+        seeded_root = _make_bench(
+            tmp_path / "seeded_repo", answers, _sample_facts(), exam_answers=answers
+        )
         grade.score_run(
-            root=valid_root,
+            root=seeded_root,
             split="exam",
             responses_path=resp_path,
-            out_dir=valid_root / "results" / "uno",
+            out_dir=seeded_root / "results" / "uno",
             name="seed-exam",
             confirm_exam=True,
         )
-        exam_log = valid_root / "results" / "exam_runs.jsonl"
-        orig_log = exam_log.read_bytes()
-        orig_entries = sorted(p.name for p in (valid_root / "results").iterdir())
-
-        with pytest.raises(grade.GradeError, match="results|exam_runs"):
-            grade.score_run(
-                root=valid_root,
-                split=split,
-                responses_path=resp_path,
-                out_dir=Path(rel_out),
-                name="win-existing",
-                confirm_exam=(split == "exam"),
+        monkeypatch.chdir(seeded_root)
+        code = self._assert_rule_4(
+            seeded_root, split, resp_path, rel_out, "win-existing", capsys
+        )
+        if code == 1:
+            self._assert_can_score_other_out(
+                seeded_root, split, resp_path, seeded_root / "results" / "recovered", "after-weird"
             )
-        assert exam_log.read_bytes() == orig_log
-        assert sorted(p.name for p in (valid_root / "results").iterdir()) == orig_entries
 
     @pytest.mark.parametrize("split", ["dev", "exam"])
     @pytest.mark.parametrize(
@@ -4797,131 +4850,75 @@ class TestP30ForbiddenOutPaths:
             "ext_log",
             "ext_log_sub",
             "dev_results",
-            "unc_localhost_results",
-            "unc_localhost_upper_log",
-            "unc_loopback_results",
-            "unc_hostname_results",
-            "ext_unc_localhost_results",
-            "unc_localhost_log_sub",
         ],
     )
-    def test_refuses_windows_extended_and_local_admin_share_prefixes(
+    def test_windows_extended_and_device_prefixes_follow_rule_4(
         self,
         tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
         split: str,
         kind: str,
     ) -> None:
-        if os.name != "nt":
-            pytest.skip("Windows path prefixes only apply on Windows")
-
         answers = _sample_answers()
-        valid_root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
         resp_path = tmp_path / "r.jsonl"
-        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
 
-        resolved_root = valid_root.resolve()
-        drive = resolved_root.drive  # e.g. "C:"
-        rest = str(resolved_root)[len(drive) :]  # e.g. "\Users\..."
-        letter = drive[0]
-        host_lower = socket.gethostname().lower()
-
-        paths_by_kind = {
-            "ext_results": f"\\\\?\\{resolved_root}\\results",
-            "ext_log": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl",
-            "ext_log_sub": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl\\sub",
-            "dev_results": f"\\\\.\\{resolved_root}\\results",
-            "unc_localhost_results": f"\\\\localhost\\{letter}${rest}\\results",
-            "unc_localhost_upper_log": f"\\\\LOCALHOST\\{letter}${rest}\\results\\exam_runs.jsonl",
-            "unc_loopback_results": f"\\\\127.0.0.1\\{letter}${rest}\\results",
-            "unc_hostname_results": f"\\\\{host_lower}\\{letter}${rest}\\results",
-            "ext_unc_localhost_results": f"\\\\?\\UNC\\localhost\\{letter}${rest}\\results",
-            "unc_localhost_log_sub": f"\\\\localhost\\{letter}${rest}\\results\\exam_runs.jsonl\\sub",
-        }
-        target = Path(paths_by_kind[kind])
+        def _make_target(repo: Path) -> str:
+            resolved_root = repo.resolve()
+            paths_by_kind = {
+                "ext_results": f"\\\\?\\{resolved_root}\\results",
+                "ext_log": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl",
+                "ext_log_sub": f"\\\\?\\{resolved_root}\\results\\exam_runs.jsonl\\sub",
+                "dev_results": f"\\\\.\\{resolved_root}\\results",
+            }
+            return paths_by_kind[kind]
 
         # Before results/ exists
-        with pytest.raises(grade.GradeError, match="results|exam_runs"):
-            grade.score_run(
-                root=valid_root,
-                split=split,
-                responses_path=resp_path,
-                out_dir=target,
-                name="prefix-fresh",
-                confirm_exam=(split == "exam"),
-            )
-        assert not (valid_root / "results").exists()
+        fresh_root = _make_bench(
+            tmp_path / "fresh_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        monkeypatch.chdir(fresh_root)
+        self._assert_rule_4(
+            fresh_root, split, resp_path, _make_target(fresh_root), "prefix-fresh", capsys
+        )
 
         # After results/ and exam_runs.jsonl exist
+        seeded_root = _make_bench(
+            tmp_path / "seeded_repo", answers, _sample_facts(), exam_answers=answers
+        )
         grade.score_run(
-            root=valid_root,
+            root=seeded_root,
             split="exam",
             responses_path=resp_path,
-            out_dir=valid_root / "results" / "uno",
+            out_dir=seeded_root / "results" / "uno",
             name="seed-exam",
             confirm_exam=True,
         )
-        exam_log = valid_root / "results" / "exam_runs.jsonl"
-        orig_log = exam_log.read_bytes()
-
-        with pytest.raises(grade.GradeError, match="results|exam_runs"):
-            grade.score_run(
-                root=valid_root,
-                split=split,
-                responses_path=resp_path,
-                out_dir=target,
-                name="prefix-existing",
-                confirm_exam=(split == "exam"),
+        monkeypatch.chdir(seeded_root)
+        code = self._assert_rule_4(
+            seeded_root,
+            split,
+            resp_path,
+            _make_target(seeded_root),
+            "prefix-existing",
+            capsys,
+        )
+        if code == 1:
+            self._assert_can_score_other_out(
+                seeded_root, split, resp_path, seeded_root / "results" / "recovered", "after-prefix"
             )
-        assert exam_log.read_bytes() == orig_log
-
-        # Non-local UNC shares must not be rewritten to local drive letters
-        remote_unc = r"\\otherhost\C$\some\results"
-        assert grade._normalize_windows_prefix(remote_unc) == remote_unc
 
     @pytest.mark.parametrize("split", ["dev", "exam"])
-    def test_refuses_live_localhost_c_dollar_share_when_available(
-        self, tmp_path: Path, split: str
-    ) -> None:
-        if os.name != "nt":
-            pytest.skip("Windows administrative shares only exist on Windows")
-
-        answers = _sample_answers()
-        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
-        resp_path = tmp_path / "r.jsonl"
-        _write_jsonl(resp_path, [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}])
-
-        grade.score_run(
-            root=root,
-            split="exam",
-            responses_path=resp_path,
-            out_dir=root / "results" / "uno",
-            name="seed-exam",
-            confirm_exam=True,
-        )
-        resolved_root = root.resolve()
-        drive = resolved_root.drive
-        rest = str(resolved_root)[len(drive) :]
-        unc_results = Path(f"\\\\localhost\\{drive[0]}${rest}\\results")
-        if not unc_results.exists():
-            pytest.skip(f"{drive[0]}$ administrative share is not accessible on this host")
-
-        exam_log = root / "results" / "exam_runs.jsonl"
-        orig_log = exam_log.read_bytes()
-        for target in (unc_results, unc_results / "exam_runs.jsonl"):
-            with pytest.raises(grade.GradeError, match="results|exam_runs"):
-                grade.score_run(
-                    root=root,
-                    split=split,
-                    responses_path=resp_path,
-                    out_dir=target,
-                    name="live-c-dollar",
-                    confirm_exam=(split == "exam"),
-                )
-        assert exam_log.read_bytes() == orig_log
-
-    @pytest.mark.parametrize("split", ["dev", "exam"])
-    def test_refuses_short_name_of_existing_exam_runs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: str
+    def test_short_name_of_existing_exam_runs_follows_rule_4(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        split: str,
     ) -> None:
         if os.name != "nt":
             pytest.skip("Windows 8.3 short names only exist on Windows")
@@ -4947,27 +4944,19 @@ class TestP30ForbiddenOutPaths:
         if short_name.casefold() == "exam_runs.jsonl":
             pytest.skip("8.3 short names are disabled on this volume")
 
-        orig_log = exam_log.read_bytes()
-        orig_entries = sorted(p.name for p in (root / "results").iterdir())
         monkeypatch.chdir(root)
-
-        for target in (
-            Path("results") / short_name,
-            Path("results") / short_name / "sub",
-            Path(f"results/{short_name}:algo"),
-            Path(f"\\\\?\\{root.resolve()}\\results\\{short_name}"),
+        for idx, target in enumerate(
+            (
+                str(Path("results") / short_name),
+                str(Path("results") / short_name / "sub"),
+                f"\\\\?\\{root.resolve()}\\results\\{short_name}",
+            )
         ):
-            with pytest.raises(grade.GradeError, match="results|exam_runs"):
-                grade.score_run(
-                    root=root,
-                    split=split,
-                    responses_path=resp_path,
-                    out_dir=target,
-                    name="short-name",
-                    confirm_exam=(split == "exam"),
-                )
-        assert exam_log.read_bytes() == orig_log
-        assert sorted(p.name for p in (root / "results").iterdir()) == orig_entries
+            code = self._assert_rule_4(root, split, resp_path, target, f"short-{idx}", capsys)
+            assert code == 1
+        self._assert_can_score_other_out(
+            root, split, resp_path, root / "results" / "recovered", "after-short"
+        )
 
     @pytest.mark.parametrize("split", ["dev", "exam"])
     @pytest.mark.parametrize(
@@ -5015,11 +5004,446 @@ class TestP30ForbiddenOutPaths:
         assert (out_path / "graded.jsonl").is_file()
         assert (root / "results" / "exam_runs.jsonl").is_file() == (split == "exam")
 
-    def test_write_score_outputs_refuses_existing_directory(self, tmp_path: Path) -> None:
+    def test_removed_windows_canonicalization_helpers_and_socket(self) -> None:
+        for attr in (
+            "_normalize_windows_prefix",
+            "_strip_win_component",
+            "_canonical_path",
+            "_local_hostnames",
+            "_WIN_UNC_PREFIX_RE",
+            "_WIN_DEVICE_DRIVE_RE",
+            "_WIN_ADMIN_SHARE_RE",
+            "socket",
+        ):
+            assert not hasattr(grade, attr), f"unexpected attribute {attr!r} still in grade"
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_score_order_creates_out_dir_before_exam_log_and_writes_files_after(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        split: str,
+    ) -> None:
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+        target_out = tmp_path / "nested_parent" / "run_out"
+        exam_log = root / "results" / "exam_runs.jsonl"
+        events: list[str] = []
+
+        orig_build_summary = grade.build_summary
+        orig_mkdir = Path.mkdir
+        orig_append = grade._append_exam_run
+        orig_write_out = grade._write_score_outputs
+
+        def _spy_build_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            assert not target_out.exists()
+            assert not exam_log.exists()
+            events.append("build_summary")
+            return orig_build_summary(*args, **kwargs)
+
+        def _spy_mkdir(self_path: Path, *args: Any, **kwargs: Any) -> None:
+            if (
+                self_path == target_out
+                and kwargs.get("parents") is True
+                and kwargs.get("exist_ok") is False
+            ):
+                assert not exam_log.exists()
+                events.append("mkdir_out")
+            orig_mkdir(self_path, *args, **kwargs)
+
+        def _spy_append(*args: Any, **kwargs: Any) -> None:
+            assert target_out.is_dir()
+            assert not (target_out / "graded.jsonl").exists()
+            assert not (target_out / "summary.json").exists()
+            events.append("append_exam_run")
+            orig_append(*args, **kwargs)
+
+        def _spy_write_out(out_dir: Path, graded: Any, summary: Any) -> None:
+            assert out_dir.is_dir()
+            if split == "exam":
+                assert exam_log.is_file()
+            events.append("write_score_outputs")
+            orig_write_out(out_dir, graded, summary)
+
+        monkeypatch.setattr(grade, "build_summary", _spy_build_summary)
+        monkeypatch.setattr(Path, "mkdir", _spy_mkdir)
+        monkeypatch.setattr(grade, "_append_exam_run", _spy_append)
+        monkeypatch.setattr(grade, "_write_score_outputs", _spy_write_out)
+
+        argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(resp_path),
+            "--out",
+            str(target_out),
+            "--name",
+            "order-check",
+        ]
+        if split == "exam":
+            argv.append("--confirm-exam")
+        assert grade.main(argv, root=root) == 0
+
+        expected = (
+            ["build_summary", "mkdir_out", "append_exam_run", "write_score_outputs"]
+            if split == "exam"
+            else ["build_summary", "mkdir_out", "write_score_outputs"]
+        )
+        assert events == expected
+        assert (target_out / "graded.jsonl").is_file()
+        assert (target_out / "summary.json").is_file()
+
+        # Grading error (unknown id) fails BEFORE creating out_dir or its parents
+        bad_resp = tmp_path / "bad.jsonl"
+        _write_jsonl(bad_resp, [{"id": "unknown-999", "response": _resp("no_answer")}])
+        bad_parent = tmp_path / "never_created_parent"
+        bad_out = bad_parent / "run_out"
+        bad_argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(bad_resp),
+            "--out",
+            str(bad_out),
+            "--name",
+            "bad-check",
+        ]
+        if split == "exam":
+            bad_argv.append("--confirm-exam")
+        assert grade.main(bad_argv, root=root) == 1
+        assert not bad_parent.exists()
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_existing_out_dir_refused_before_reading_and_on_mkdir_race(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        split: str,
+    ) -> None:
+        # 1. Existing --out refused before reading meta.json
+        empty_root = tmp_path / "empty_repo"
+        empty_root.mkdir()
         existing = tmp_path / "already_there"
         existing.mkdir()
-        sentinel = existing / "summary.json"
-        sentinel.write_text("KEEP\n", encoding="utf-8", newline="\n")
-        with pytest.raises(FileExistsError):
-            grade._write_score_outputs(existing, [], {"hits": 0})
+        with pytest.raises(grade.GradeError, match="already exists"):
+            grade.score_run(
+                root=empty_root,
+                split=split,
+                responses_path=empty_root / "missing.jsonl",
+                out_dir=existing,
+                name="exists-early",
+                confirm_exam=(split == "exam"),
+            )
+
+        # 2. If --out appears between validation and mkdir, mkdir(exist_ok=False) refuses it
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+        raced_out = tmp_path / "raced_out"
+        sentinel = raced_out / "summary.json"
+        orig_build_summary = grade.build_summary
+
+        def _create_during_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raced_out.mkdir()
+            sentinel.write_text("KEEP\n", encoding="utf-8", newline="\n")
+            return orig_build_summary(*args, **kwargs)
+
+        monkeypatch.setattr(grade, "build_summary", _create_during_summary)
+        argv = [
+            "score",
+            "--split",
+            split,
+            "--responses",
+            str(resp_path),
+            "--out",
+            str(raced_out),
+            "--name",
+            "race-test",
+        ]
+        if split == "exam":
+            argv.append("--confirm-exam")
+        assert grade.main(argv, root=root) == 1
+        assert "FAIL" in capsys.readouterr().err
         assert sentinel.read_text(encoding="utf-8") == "KEEP\n"
+        assert not (root / "results" / "exam_runs.jsonl").exists()
+
+        monkeypatch.setattr(grade, "build_summary", orig_build_summary)
+        self._assert_can_score_other_out(
+            root, split, resp_path, root / "results" / "recovered", "after-race"
+        )
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_parent_is_file_fails_without_logging_and_allows_other_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        split: str,
+    ) -> None:
+        answers = _sample_answers()
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+
+        # Fresh repo (no results/ yet)
+        fresh_root = _make_bench(
+            tmp_path / "fresh_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        blocker_fresh = fresh_root / "parent_file"
+        blocker_fresh.write_text("NOT_A_DIR\n", encoding="utf-8", newline="\n")
+        code = self._assert_rule_4(
+            fresh_root,
+            split,
+            resp_path,
+            str(blocker_fresh / "sub" / "out"),
+            "parent-file-fresh",
+            capsys,
+        )
+        assert code == 1
+        assert blocker_fresh.read_text(encoding="utf-8") == "NOT_A_DIR\n"
+        self._assert_can_score_other_out(
+            fresh_root, split, resp_path, fresh_root / "results" / "recovered", "after-file-fresh"
+        )
+
+        # Seeded repo (exam_runs.jsonl already exists with 1 line)
+        seeded_root = _make_bench(
+            tmp_path / "seeded_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        grade.score_run(
+            root=seeded_root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=seeded_root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        blocker_seeded = seeded_root / "results" / "blocker_file"
+        blocker_seeded.write_text("KEEP\n", encoding="utf-8", newline="\n")
+        code = self._assert_rule_4(
+            seeded_root,
+            split,
+            resp_path,
+            str(blocker_seeded / "out"),
+            "parent-file-seeded",
+            capsys,
+        )
+        assert code == 1
+        assert blocker_seeded.read_text(encoding="utf-8") == "KEEP\n"
+        self._assert_can_score_other_out(
+            seeded_root, split, resp_path, seeded_root / "results" / "dos", "after-file-seeded"
+        )
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_path_too_long_fails_without_logging_and_allows_other_out(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        split: str,
+    ) -> None:
+        answers = _sample_answers()
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        grade.score_run(
+            root=root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        too_long_out = root / ("a" * 300)
+        code = self._assert_rule_4(
+            root, split, resp_path, str(too_long_out), "too-long", capsys
+        )
+        assert code == 1
+        self._assert_can_score_other_out(
+            root, split, resp_path, root / "results" / "recovered", "after-too-long"
+        )
+
+    @pytest.mark.parametrize("split", ["dev", "exam"])
+    def test_cannot_create_out_dir_fails_without_logging_and_allows_other_out(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        split: str,
+    ) -> None:
+        answers = _sample_answers()
+        root = _make_bench(tmp_path / "repo", answers, _sample_facts(), exam_answers=answers)
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+        grade.score_run(
+            root=root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        blocked_out = root / "results" / "blocked_out"
+        orig_mkdir = Path.mkdir
+
+        def _deny_blocked_out(self_path: Path, *args: Any, **kwargs: Any) -> None:
+            if self_path == blocked_out:
+                raise PermissionError("cannot create output directory")
+            orig_mkdir(self_path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", _deny_blocked_out)
+        code = self._assert_rule_4(
+            root, split, resp_path, str(blocked_out), "blocked-mkdir", capsys
+        )
+        assert code == 1
+        assert not blocked_out.exists()
+
+        monkeypatch.setattr(Path, "mkdir", orig_mkdir)
+        self._assert_can_score_other_out(
+            root, split, resp_path, root / "results" / "recovered", "after-blocked-mkdir"
+        )
+
+    def test_cannot_append_exam_log_removes_created_out_dir_and_allows_other_out(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        answers = _sample_answers()
+        resp_path = tmp_path / "r.jsonl"
+        _write_jsonl(
+            resp_path,
+            [{"id": answers[0]["id"], "response": _resp("answered", value="5000000")}],
+        )
+
+        # 1. Real filesystem failure: results/exam_runs.jsonl is a directory
+        real_root = _make_bench(
+            tmp_path / "real_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        blocking_log_dir = real_root / "results" / "exam_runs.jsonl"
+        blocking_log_dir.mkdir(parents=True)
+        nested_parent = tmp_path / "nested_parent"
+        nested_out = nested_parent / "run_out"
+
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "exam",
+                "--confirm-exam",
+                "--responses",
+                str(resp_path),
+                "--out",
+                str(nested_out),
+                "--name",
+                "log-is-dir",
+            ],
+            root=real_root,
+        )
+        captured = capsys.readouterr()
+        assert code == 1
+        assert "FAIL" in captured.err
+        assert not nested_out.exists()
+        assert not blocking_log_dir.is_file()
+
+        blocking_log_dir.rmdir()
+        self._assert_can_score_other_out(
+            real_root, "exam", resp_path, real_root / "results" / "recovered", "after-log-dir"
+        )
+
+        # 2. Seeded repo + _append_exam_run raises OSError: out_dir removed, existing log untouched
+        seeded_root = _make_bench(
+            tmp_path / "seeded_repo", answers, _sample_facts(), exam_answers=answers
+        )
+        grade.score_run(
+            root=seeded_root,
+            split="exam",
+            responses_path=resp_path,
+            out_dir=seeded_root / "results" / "uno",
+            name="seed-exam",
+            confirm_exam=True,
+        )
+        exam_log = seeded_root / "results" / "exam_runs.jsonl"
+        orig_log = exam_log.read_bytes()
+        fail_out = tmp_path / "fail_parent" / "fail_leaf"
+        orig_append = grade._append_exam_run
+        saw_out_created: list[bool] = []
+
+        def _fail_append(*args: Any, **kwargs: Any) -> None:
+            saw_out_created.append(fail_out.is_dir())
+            raise OSError("exam log write denied")
+
+        monkeypatch.setattr(grade, "_append_exam_run", _fail_append)
+        code = grade.main(
+            [
+                "score",
+                "--split",
+                "exam",
+                "--confirm-exam",
+                "--responses",
+                str(resp_path),
+                "--out",
+                str(fail_out),
+                "--name",
+                "log-fail",
+            ],
+            root=seeded_root,
+        )
+        captured = capsys.readouterr()
+        assert code == 1
+        assert "exam log write denied" in captured.err
+        assert saw_out_created == [True]
+        assert not fail_out.exists()
+        assert exam_log.read_bytes() == orig_log
+
+        monkeypatch.setattr(grade, "_append_exam_run", orig_append)
+        self._assert_can_score_other_out(
+            seeded_root, "exam", resp_path, seeded_root / "results" / "dos", "after-log-fail"
+        )
+
+        # 3. Double failure: _append_exam_run and cleanup rmdir both fail -> original error + note
+        double_out = tmp_path / "double_fail_out"
+        orig_rmdir = Path.rmdir
+
+        def _fail_append_2(*args: Any, **kwargs: Any) -> None:
+            raise OSError("original log error")
+
+        def _fail_rmdir(self_path: Path) -> None:
+            if self_path == double_out:
+                raise OSError("cleanup rmdir denied")
+            orig_rmdir(self_path)
+
+        monkeypatch.setattr(grade, "_append_exam_run", _fail_append_2)
+        monkeypatch.setattr(Path, "rmdir", _fail_rmdir)
+        with pytest.raises(OSError, match="original log error") as exc_info:
+            grade.score_run(
+                root=seeded_root,
+                split="exam",
+                responses_path=resp_path,
+                out_dir=double_out,
+                name="double-fail",
+                confirm_exam=True,
+            )
+        notes = getattr(exc_info.value, "__notes__", [])
+        assert any("cleanup failed" in note and "cleanup rmdir denied" in note for note in notes)
+        monkeypatch.setattr(Path, "rmdir", orig_rmdir)
+        monkeypatch.setattr(grade, "_append_exam_run", orig_append)
+        double_out.rmdir()

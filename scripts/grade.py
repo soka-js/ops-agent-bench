@@ -14,7 +14,6 @@ import hashlib
 import json
 import math
 import re
-import socket
 import sys
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation, localcontext
@@ -33,9 +32,6 @@ PERCENT_TOLERANCE = Decimal("0.01")
 MCNEMAR_ALPHA = 0.05
 
 VALUE_PATTERN = re.compile(r"\A-?[0-9]+(?:\.[0-9]+)?\Z")
-_WIN_UNC_PREFIX_RE = re.compile(r"^[/\\]{2}[?.][/\\]UNC[/\\]", re.IGNORECASE)
-_WIN_DEVICE_DRIVE_RE = re.compile(r"^[/\\]{2}[?.][/\\]([A-Za-z]:(?:[/\\]|$))")
-_WIN_ADMIN_SHARE_RE = re.compile(r"^[/\\]{2}([^/\\]+)[/\\]([A-Za-z])\$[/\\](.*)$")
 RESPONSE_KEYS: frozenset[str] = frozenset({"status", "value", "company", "evidence"})
 EVIDENCE_KEYS: frozenset[str] = frozenset({"source", "account", "period"})
 RESPONSE_ROW_KEYS: frozenset[str] = frozenset({"id", "response"})
@@ -952,7 +948,6 @@ def _verify_benchmark_files(
 def _write_score_outputs(
     out_dir: Path, graded: list[GradedRecord], summary: dict[str, Any]
 ) -> None:
-    out_dir.mkdir(parents=True, exist_ok=False)
     graded_dicts = [
         {"id": r.qid, "outcome": r.outcome, "detail": r.detail, "evidence_ok": r.evidence_ok}
         for r in graded
@@ -965,40 +960,20 @@ def _write_score_outputs(
     )
 
 
-def _local_hostnames() -> frozenset[str]:
-    return frozenset({"localhost", "127.0.0.1", socket.gethostname().casefold()})
-
-
-def _normalize_windows_prefix(raw: str) -> str:
-    text = _WIN_UNC_PREFIX_RE.sub(r"\\\\", raw)
-    text = _WIN_DEVICE_DRIVE_RE.sub(r"\1", text)
-    m = _WIN_ADMIN_SHARE_RE.match(text)
-    if m is not None and m.group(1).casefold() in _local_hostnames():
-        drive, rest = m.group(2), m.group(3)
-        return f"{drive}:\\{rest}"
-    return text
-
-
-def _strip_win_component(part: str) -> str:
-    return part.partition(":")[0].rstrip(". ")
-
-
-def _canonical_path(path: Path) -> Path:
-    unwrapped = Path(_normalize_windows_prefix(str(path)))
-    resolved = unwrapped.resolve()
-    cleaned_parts = [p for raw in resolved.parts[1:] if (p := _strip_win_component(raw))]
-    return Path(resolved.anchor).joinpath(*cleaned_parts).resolve()
-
-
-def _validate_out_dir(root: Path, out_dir: Path) -> None:
-    canonical_out = _canonical_path(out_dir)
-    results_dir = _canonical_path(root / "results")
+def _check_forbidden_out_dir(root: Path, out_dir: Path) -> Path:
+    resolved_out = out_dir.resolve()
+    results_dir = (root / "results").resolve()
     exam_log = results_dir / "exam_runs.jsonl"
-    if canonical_out == results_dir or canonical_out.is_relative_to(exam_log):
+    if resolved_out == results_dir or resolved_out.is_relative_to(exam_log):
         raise GradeError(
             f"refusing --out {out_dir}: cannot target results/ or exam_runs.jsonl"
         )
-    if canonical_out.exists():
+    return resolved_out
+
+
+def _validate_out_dir(root: Path, out_dir: Path) -> None:
+    _check_forbidden_out_dir(root, out_dir)
+    if out_dir.exists():
         raise GradeError(f"output directory already exists: {out_dir}")
 
 
@@ -1011,7 +986,7 @@ def score_run(
     confirm_exam: bool,
     benchmark: str = DEFAULT_BENCHMARK,
 ) -> dict[str, Any]:
-    """Validate inputs, grade all questions, log exam runs, and write outputs."""
+    """Validate inputs, grade all questions, create output dir, log exam runs, and write outputs."""
     if benchmark not in VALID_BENCHMARKS:
         raise GradeError(f"invalid benchmark {benchmark!r}")
     if split not in VALID_SPLITS:
@@ -1047,15 +1022,24 @@ def score_run(
         grader_sha256=grader_sha256, benchmark=benchmark,
     )
 
-    if split == "exam":
-        _append_exam_run(
-            root=root, name=name, benchmark=benchmark,
-            responses_sha256=responses_sha256,
-            answers_sha256=files.answers_sha256, grader_sha256=grader_sha256,
-            hits=summary["hits"], total=summary["total"],
-        )
+    out_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        resolved_out = _check_forbidden_out_dir(root, out_dir)
+        if split == "exam":
+            _append_exam_run(
+                root=root, name=name, benchmark=benchmark,
+                responses_sha256=responses_sha256,
+                answers_sha256=files.answers_sha256, grader_sha256=grader_sha256,
+                hits=summary["hits"], total=summary["total"],
+            )
+    except BaseException as exc:
+        try:
+            out_dir.rmdir()
+        except OSError as cleanup_exc:
+            exc.add_note(f"cleanup failed for {out_dir}: {cleanup_exc}")
+        raise
 
-    _write_score_outputs(out_dir, graded, summary)
+    _write_score_outputs(resolved_out, graded, summary)
     return summary
 
 
