@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import http.client
 import json
 import math
+import os
 import re
 import sys
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,21 +29,12 @@ DEFAULT_MAX_OUTPUT_TOKENS = 8192
 DEFAULT_TIMEOUT_S = 900
 MAX_ERROR_BODY_CHARS = 500
 MAX_ARG_DEPTH = 100
+UNNAMED_TOOL = "unnamed_tool"
 ALLOWED_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 _CONTEXT_FULL_CODES: tuple[str, ...] = (
     "context_length_exceeded",
     "exceed_context_size",
-)
-_CONTEXT_OVERFLOW_WORDS: tuple[str, ...] = (
-    "exceed",
-    "maximum",
-    "too long",
-)
-_CONTEXT_NOUNS: tuple[str, ...] = (
-    "context size",
-    "context length",
-    "context window",
 )
 
 
@@ -56,9 +49,44 @@ class _OversizedInt:
         self.raw = raw
 
 
-def _sha256_file(path: Path) -> str:
+def _file_size_and_sha256(path: Path) -> tuple[int, str]:
     with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
+        size = os.fstat(handle.fileno()).st_size
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    return size, digest
+
+
+def _resolve_weights(
+    weights_path: Path | str | Sequence[Path | str],
+) -> list[dict[str, Any]]:
+    if isinstance(weights_path, (str, Path)):
+        raw_items: Sequence[Any] = (weights_path,)
+    elif isinstance(weights_path, (list, tuple)):
+        raw_items = weights_path
+    else:
+        raise ValueError(
+            f"weights_path must be a path or a list of paths, got {type(weights_path).__name__}"
+        )
+    if not raw_items:
+        raise ValueError("weights_path must not be empty")
+
+    entries: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+    for raw_item in raw_items:
+        if not isinstance(raw_item, (str, Path)):
+            raise ValueError(
+                f"weights_path entry must be a path, got {type(raw_item).__name__}"
+            )
+        path = Path(raw_item)
+        if not path.is_file():
+            raise ValueError(f"weights file not found: {raw_item}")
+        resolved = path.resolve()
+        if resolved in seen:
+            raise ValueError(f"duplicate weights file: {raw_item}")
+        seen.add(resolved)
+        size, sha256 = _file_size_and_sha256(path)
+        entries.append({"file": path.name, "bytes": size, "sha256": sha256})
+    return entries
 
 
 def _validate_non_empty_str(field: str, value: Any) -> str:
@@ -100,13 +128,9 @@ def _validate_base_url(base_url: Any) -> tuple[str, str, int, str]:
     return normalized_url, host, port, endpoint_path
 
 
-def _mentions_context(body_text: str) -> bool:
+def _is_context_full_body(body_text: str) -> bool:
     lowered = body_text.lower()
-    if any(code in lowered for code in _CONTEXT_FULL_CODES):
-        return True
-    return any(word in lowered for word in _CONTEXT_OVERFLOW_WORDS) and any(
-        noun in lowered for noun in _CONTEXT_NOUNS
-    )
+    return any(code in lowered for code in _CONTEXT_FULL_CODES)
 
 
 def _replace_surrogates(value: Any) -> Any:
@@ -252,12 +276,15 @@ def _is_valid_args_dict(value: dict[str, Any]) -> bool:
 def _stringify_invalid_args(raw_args: Any) -> str:
     if raw_args is None:
         return ""
-    return json.dumps(
-        raw_args,
-        ensure_ascii=False,
-        allow_nan=True,
-        default=lambda obj: obj.raw,
-    )
+    try:
+        return json.dumps(
+            raw_args,
+            ensure_ascii=False,
+            allow_nan=True,
+            default=lambda obj: obj.raw,
+        )
+    except RecursionError:
+        return "<arguments exceeded maximum nesting depth>"
 
 
 def _parse_tool_arguments(raw_args: Any) -> dict[str, Any]:
@@ -312,7 +339,7 @@ def _parse_tool_calls(
             raise _protocol_error(status, "tool_call missing function object", body_text)
         tc_name = func.get("name")
         if not isinstance(tc_name, str) or not tc_name.strip():
-            raise _protocol_error(status, "tool_call missing function name", body_text)
+            tc_name = UNNAMED_TOOL
         tc_args = _parse_tool_arguments(func.get("arguments"))
         parsed_calls.append(models.ToolCall(id=tc_id, name=tc_name, arguments=tc_args))
     return tuple(parsed_calls)
@@ -394,7 +421,7 @@ class LocalModel:
     def __init__(
         self,
         model_id: str,
-        weights_path: Path | str,
+        weights_path: Path | str | Sequence[Path | str],
         server: str,
         base_url: str = DEFAULT_BASE_URL,
         timeout_s: int | float = DEFAULT_TIMEOUT_S,
@@ -403,11 +430,7 @@ class LocalModel:
         clean_server = _validate_non_empty_str("server", server)
         clean_timeout = _validate_timeout(timeout_s)
         normalized_url, host, port, endpoint_path = _validate_base_url(base_url)
-
-        weights = Path(weights_path)
-        if not weights.is_file():
-            raise ValueError(f"weights file not found: {weights}")
-        weights_sha256 = _sha256_file(weights)
+        weights_entries = _resolve_weights(weights_path)
 
         self._model_id = clean_id
         self.name = f"local:{clean_id}"
@@ -419,8 +442,7 @@ class LocalModel:
         self._settings: dict[str, Any] = {
             "base_url": normalized_url,
             "server": clean_server,
-            "weights_file": weights.name,
-            "weights_sha256": weights_sha256,
+            "weights": weights_entries,
             "temperature": DEFAULT_TEMPERATURE,
             "seed": DEFAULT_SEED,
             "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
@@ -429,7 +451,7 @@ class LocalModel:
 
     @property
     def settings(self) -> dict[str, Any]:
-        return dict(self._settings)
+        return copy.deepcopy(self._settings)
 
     def _next_call_id(self) -> str:
         self._call_seq += 1
@@ -469,7 +491,7 @@ class LocalModel:
         if status != 200:
             body_text = raw_body.decode("utf-8", errors="replace")
             message = f"HTTP {status}: {body_text[:MAX_ERROR_BODY_CHARS]}"
-            if status in (400, 413) and _mentions_context(body_text):
+            if status in (400, 413) and _is_context_full_body(body_text):
                 raise models.ContextFull(message)
             retryable = status == 429 or 500 <= status <= 599
             raise models.ModelError(message, retryable=retryable)

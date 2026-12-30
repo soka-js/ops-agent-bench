@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import grade  # noqa: E402
 import local_model  # noqa: E402
 import models  # noqa: E402
 import tools  # noqa: E402
@@ -38,6 +39,7 @@ DEFAULT_PROMPTS: dict[str, Path] = {
     "v2": Path("prompts") / "agent_v2.md",
 }
 HOUSE_RULES_REL = Path("prompts") / "house_rules.md"
+FORMAT_RETRY_REL = Path("prompts") / "format_retry.md"
 VALID_SPLITS: frozenset[str] = frozenset({"dev", "exam"})
 DEFAULT_MAX_STEPS = 12
 DEFAULT_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
@@ -50,6 +52,7 @@ RESUME_CHECK_KEYS: tuple[str, ...] = (
     "split",
     "prompt_sha256",
     "house_rules_sha256",
+    "format_retry_sha256",
     "questions_sha256",
     "store_sha256",
     "max_steps",
@@ -230,7 +233,7 @@ def build_model(
     model_name: str,
     *,
     base_url: str = local_model.DEFAULT_BASE_URL,
-    weights: str | Path | None = None,
+    weights: str | Path | Sequence[str | Path] | None = None,
     server: str | None = None,
 ) -> models.Model:
     """Instantiate a supported CLI model by name."""
@@ -723,6 +726,62 @@ def _execute_tool_call(
     }
 
 
+def _request_format_retry(
+    model: models.Model,
+    messages: list[dict[str, Any]],
+    first_reply: models.ModelReply,
+    format_retry_text: str,
+    tools_spec: list[dict[str, Any]],
+    question_id: str,
+    step: int,
+    recorder: _RunRecorder,
+    retry_delays: tuple[float, ...],
+    sleep_fn: Callable[[float], None],
+    clock: Callable[[], float],
+) -> str:
+    recorder.record_event(
+        question_id=question_id,
+        step=step,
+        kind="format_retry",
+        content={"text": first_reply.text},
+        ms=0,
+    )
+    assistant_msg: dict[str, Any] = {
+        "role": "assistant",
+        "content": first_reply.text,
+    }
+    if first_reply.reasoning:
+        assistant_msg["reasoning"] = first_reply.reasoning
+    retry_messages = [
+        *messages,
+        assistant_msg,
+        {"role": "user", "content": format_retry_text},
+    ]
+    retry_step = step + 1
+    try:
+        retry_reply = _call_model_with_retry(
+            model=model,
+            messages=retry_messages,
+            tools_spec=tools_spec,
+            question_id=question_id,
+            step=retry_step,
+            recorder=recorder,
+            retry_delays=retry_delays,
+            sleep_fn=sleep_fn,
+            clock=clock,
+        )
+    except models.ContextFull:
+        return ""
+    if retry_reply.tool_calls:
+        final_text = first_reply.text
+    elif retry_reply.finish_reason == "length":
+        final_text = ""
+    else:
+        final_text = retry_reply.text
+    recorder.record_event(question_id, retry_step, "final", final_text, 0)
+    return final_text
+
+
 def _run_question(
     model: models.Model,
     toolbox: Any,
@@ -735,6 +794,7 @@ def _run_question(
     retry_delays: tuple[float, ...],
     sleep_fn: Callable[[float], None],
     clock: Callable[[], float],
+    format_retry_text: str | None = None,
 ) -> str:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": prompt_text},
@@ -757,9 +817,25 @@ def _run_question(
         except models.ContextFull:
             return ""
         if not reply.tool_calls:
-            final_text = "" if reply.finish_reason == "length" else reply.text
-            recorder.record_event(question_id, step, "final", final_text, 0)
-            return final_text
+            if reply.finish_reason == "length":
+                recorder.record_event(question_id, step, "final", "", 0)
+                return ""
+            if format_retry_text is not None and grade.parse_response(reply.text) is None:
+                return _request_format_retry(
+                    model=model,
+                    messages=messages,
+                    first_reply=reply,
+                    format_retry_text=format_retry_text,
+                    tools_spec=tools_spec,
+                    question_id=question_id,
+                    step=step,
+                    recorder=recorder,
+                    retry_delays=retry_delays,
+                    sleep_fn=sleep_fn,
+                    clock=clock,
+                )
+            recorder.record_event(question_id, step, "final", reply.text, 0)
+            return reply.text
 
         serialized_calls = [
             {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
@@ -814,7 +890,7 @@ def _prepare_run_inputs(
     limit: int | None,
     confirm_exam: bool,
     max_steps: int,
-) -> tuple[str, Path, str, str | None, Path, list[tuple[str, str]]]:
+) -> tuple[str, Path, str, str | None, str | None, str | None, Path, list[tuple[str, str]]]:
     if benchmark not in VALID_BENCHMARKS:
         raise AgentError(f"invalid benchmark {benchmark!r}; expected 'v1' or 'v2'")
     if split not in VALID_SPLITS:
@@ -837,6 +913,8 @@ def _prepare_run_inputs(
         raise AgentError(f"empty prompt file: {resolved_prompt}")
 
     house_rules_sha256: str | None = None
+    format_retry_text: str | None = None
+    format_retry_sha256: str | None = None
     if benchmark == "v2":
         house_rules_path = root / HOUSE_RULES_REL
         if not house_rules_path.is_file():
@@ -847,9 +925,26 @@ def _prepare_run_inputs(
         prompt_text = f"{prompt_text.rstrip()}\n\n{house_rules_text}"
         house_rules_sha256 = _sha256_file(house_rules_path)
 
+        format_retry_path = root / FORMAT_RETRY_REL
+        if not format_retry_path.is_file():
+            raise AgentError(f"missing format retry file: {format_retry_path}")
+        format_retry_text = format_retry_path.read_text(encoding="utf-8")
+        if not format_retry_text.strip():
+            raise AgentError(f"empty format retry file: {format_retry_path}")
+        format_retry_sha256 = _sha256_file(format_retry_path)
+
     questions_path = root / "benchmark" / benchmark / split / "questions.jsonl"
     all_questions = load_questions(questions_path)
-    return run_name, resolved_prompt, prompt_text, house_rules_sha256, questions_path, all_questions
+    return (
+        run_name,
+        resolved_prompt,
+        prompt_text,
+        house_rules_sha256,
+        format_retry_text,
+        format_retry_sha256,
+        questions_path,
+        all_questions,
+    )
 
 
 def _init_run_state(
@@ -926,6 +1021,8 @@ def run_agent(
         resolved_prompt,
         prompt_text,
         house_rules_sha256,
+        format_retry_text,
+        format_retry_sha256,
         questions_path,
         all_questions,
     ) = _prepare_run_inputs(
@@ -944,6 +1041,7 @@ def run_agent(
         "prompt_file": _prompt_display_path(resolved_prompt, root),
         "prompt_sha256": _sha256_file(resolved_prompt),
         "house_rules_sha256": house_rules_sha256,
+        "format_retry_sha256": format_retry_sha256,
         "questions_sha256": _sha256_file(questions_path),
         "store_sha256": _sha256_file(store_path),
         "code_commit": code_commit,
@@ -980,7 +1078,7 @@ def run_agent(
                     model=model, toolbox=active_toolbox, prompt_text=prompt_text,
                     question_id=qid, question_text=qtext, tools_spec=tools.TOOLS,
                     max_steps=max_steps, recorder=recorder, retry_delays=retry_delays,
-                    sleep_fn=sleep_fn, clock=clock,
+                    sleep_fn=sleep_fn, clock=clock, format_retry_text=format_retry_text,
                 )
                 recorder.record_response(qid, response)
                 _write_json_atomic(
@@ -1026,8 +1124,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--weights",
+        nargs="+",
+        action="extend",
         default=None,
-        help="Path to the local model weights file (required for local:<id>).",
+        help="Path(s) to the local model weights files (required for local:<id>).",
     )
     run_parser.add_argument(
         "--server",

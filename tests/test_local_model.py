@@ -232,17 +232,33 @@ class TestLocalModelConstructionAndSecurity:
         assert model.settings == {
             "base_url": "http://127.0.0.1:10100/inference/v1",
             "server": "Magnitude 1.4.0",
-            "weights_file": "qwen3-8b-q4.gguf",
-            "weights_sha256": expected_sha,
+            "weights": [
+                {
+                    "file": "qwen3-8b-q4.gguf",
+                    "bytes": len(b"gguf-bytes-12345"),
+                    "sha256": expected_sha,
+                }
+            ],
             "temperature": 0,
             "seed": 2027,
             "max_output_tokens": 8192,
             "timeout_s": 900,
         }
-        # Mutating returned settings dict does not mutate the model
+        assert "weights_file" not in model.settings
+        assert "weights_sha256" not in model.settings
+        # Mutating returned settings dict (including nested weights list/dicts) does not mutate the model
         s = model.settings
         s["seed"] = 9999
+        s["weights"][0]["sha256"] = "tampered"
+        s["weights"].append({"file": "extra.gguf", "bytes": 1, "sha256": "0" * 64})
         assert model.settings["seed"] == 2027
+        assert model.settings["weights"] == [
+            {
+                "file": "qwen3-8b-q4.gguf",
+                "bytes": len(b"gguf-bytes-12345"),
+                "sha256": expected_sha,
+            }
+        ]
 
     @pytest.mark.parametrize(
         "url,expected_base",
@@ -754,8 +770,13 @@ class TestLocalModelProtocolAndConversation:
         assert run_meta["model_settings"] == {
             "base_url": srv.base_url,
             "server": "Magnitude 1.4.0",
-            "weights_file": "qwen3.gguf",
-            "weights_sha256": expected_sha,
+            "weights": [
+                {
+                    "file": "qwen3.gguf",
+                    "bytes": len(b"weights-v1"),
+                    "sha256": expected_sha,
+                }
+            ],
             "temperature": 0,
             "seed": 2027,
             "max_output_tokens": 8192,
@@ -1031,7 +1052,7 @@ class TestLocalModelErrorsAndRetries:
             (503, "service unavailable", 4, models.ModelError, True),
             (504, "gateway timeout", 4, models.ModelError, True),
             (599, "custom 5xx", 4, models.ModelError, True),
-            (500, '{"error": "context length exceeded"}', 4, models.ModelError, True),
+            (500, '{"error": "context_length_exceeded"}', 4, models.ModelError, True),
             (400, '{"error": "invalid parameter"}', 1, models.ModelError, False),
             (400, '{"error": "failed to load model: could not create llama context (out of memory)"}', 1, models.ModelError, False),
             (400, '{"error": "context deadline exceeded"}', 1, models.ModelError, False),
@@ -1040,6 +1061,10 @@ class TestLocalModelErrorsAndRetries:
             (400, '{"error": "prompt is too long"}', 1, models.ModelError, False),
             (400, '{"error": "request exceeds n_ctx limit"}', 1, models.ModelError, False),
             (400, '{"error": "too many tokens in prompt"}', 1, models.ModelError, False),
+            (400, '{"error": "requested context size exceeds available VRAM"}', 1, models.ModelError, False),
+            (400, '{"error": {"message": "maximum context length reached"}}', 1, models.ModelError, False),
+            (400, '{"error": "input is too long for context window"}', 1, models.ModelError, False),
+            (413, '{"error": "request EXCEEDS available CONTEXT SIZE"}', 1, models.ModelError, False),
             (
                 400,
                 '{"error":{"message":"Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant","type":"invalid_request_error","code":"invalid_request"}}',
@@ -1051,7 +1076,8 @@ class TestLocalModelErrorsAndRetries:
             (403, '{"error": "forbidden"}', 1, models.ModelError, False),
             (404, '{"error": "not found"}', 1, models.ModelError, False),
             (413, '{"error": "payload too large"}', 1, models.ModelError, False),
-            (422, '{"error": "context length exceeded"}', 1, models.ModelError, False),
+            (422, '{"error": "context_length_exceeded"}', 1, models.ModelError, False),
+            (422, '{"error": "exceed_context_size"}', 1, models.ModelError, False),
             (499, "client closed", 1, models.ModelError, False),
             (600, "non-5xx", 1, models.ModelError, False),
             (204, "", 1, models.ModelError, False),
@@ -1111,10 +1137,9 @@ class TestLocalModelErrorsAndRetries:
                 '{"error":{"message":"prompt is too long: 316188 tokens leave no generation capacity in a 262144-token context","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}',
             ),
             (400, '{"error": "exceed_context_size_error"}'),
-            (400, '{"error": {"message": "maximum context length reached"}}'),
-            (400, '{"error": "input is too long for context window"}'),
-            (413, '{"error": "request EXCEEDS available CONTEXT SIZE"}'),
-            (413, "x" * 600 + " prompt is too long for context window"),
+            (400, '{"error": "CONTEXT_LENGTH_EXCEEDED"}'),
+            (413, '{"error": "EXCEED_CONTEXT_SIZE"}'),
+            (413, "x" * 600 + " context_length_exceeded"),
         ],
     )
     def test_context_full_statuses_and_body_truncation(
@@ -1227,9 +1252,6 @@ class TestLocalModelErrorsAndRetries:
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": 123, "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": [], "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": "bad"}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "function"),
-            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": {"name": ""}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "name"),
-            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": {"name": "   "}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "name"),
-            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": {"name": 123}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "name"),
         ],
     )
     def test_malformed_200_responses_are_not_retried(
@@ -1379,7 +1401,7 @@ class TestLocalModelContextFullAndResume:
             (
                 400,
                 {"Content-Type": "application/json"},
-                b'{"error": "maximum context length exceeded"}',
+                b'{"error": {"code": "context_length_exceeded", "message": "maximum context length exceeded"}}',
             ),
             (401, {"Content-Type": "application/json"}, b'{"error": "stop here"}'),
         ]
@@ -1652,7 +1674,13 @@ class TestLocalModelCLI:
                 (ws["root"] / "runs" / "cli-local-ok" / "run.json").read_text(encoding="utf-8")
             )
             assert run_meta["model"] == "local:qwen3-8b"
-            assert run_meta["model_settings"]["weights_file"] == "cli-model.gguf"
+            assert run_meta["model_settings"]["weights"] == [
+                {
+                    "file": "cli-model.gguf",
+                    "bytes": len(b"cli-weights"),
+                    "sha256": hashlib.sha256(b"cli-weights").hexdigest(),
+                }
+            ]
             assert run_meta["model_settings"]["server"] == "Magnitude 1.4.0"
 
         # Every missing/invalid option fails with rc=1 and does NOT create runs/<name>
@@ -1775,6 +1803,10 @@ class TestLocalModelCLI:
         # Unknown model name fails even when --weights and --server are provided
         with pytest.raises(agent.AgentError, match="unknown model"):
             agent.build_model("unknown", weights=weights, server="Magnitude 1.0")
+
+        # Missing weights raises AgentError naming --weights
+        with pytest.raises(agent.AgentError, match="--weights"):
+            agent.build_model("local:m1", weights=None, server="Magnitude 1.0")
 
         # Missing server raises AgentError naming --server
         with pytest.raises(agent.AgentError, match="--server"):
@@ -2280,4 +2312,739 @@ class TestE8Corrections:
                 [],
             )
             assert r2.tool_calls[0].id not in {"call_1", "call_2"}
+
+
+# ------------------------------------------------------------------ E9 tests: multi-weights, P41, P42, v2 HTTP format retry
+
+
+class TestE9LocalModel:
+    def test_multi_weights_order_bytes_sha_deepcopy_and_resume_checks(
+        self, tmp_path: Path
+    ) -> None:
+        w1 = _make_weights(tmp_path, "part1-weights.gguf", b"main-weights-bytes")
+        w2_dir = tmp_path / "other_folder"
+        w2_dir.mkdir(parents=True)
+        w2 = w2_dir / "ngram.bin"
+        w2.write_bytes(b"ngram-table")
+        w3 = _make_weights(tmp_path, "mmproj.gguf", b"")
+        w4 = _make_weights(tmp_path, "draft.gguf", b"draft-accelerator-123456")
+
+        expected_entries = [
+            {
+                "file": "part1-weights.gguf",
+                "bytes": len(b"main-weights-bytes"),
+                "sha256": hashlib.sha256(b"main-weights-bytes").hexdigest(),
+            },
+            {
+                "file": "ngram.bin",
+                "bytes": len(b"ngram-table"),
+                "sha256": hashlib.sha256(b"ngram-table").hexdigest(),
+            },
+            {
+                "file": "mmproj.gguf",
+                "bytes": 0,
+                "sha256": hashlib.sha256(b"").hexdigest(),
+            },
+            {
+                "file": "draft.gguf",
+                "bytes": len(b"draft-accelerator-123456"),
+                "sha256": hashlib.sha256(b"draft-accelerator-123456").hexdigest(),
+            },
+        ]
+
+        # Accepts list of Path/str, tuple, and single str
+        m_list = local_model.LocalModel(
+            model_id="qwen4",
+            weights_path=[w1, str(w2), w3, w4],
+            server="Magnitude 0.3.34",
+        )
+        assert m_list.settings["weights"] == expected_entries
+        assert "weights_file" not in m_list.settings
+        assert "weights_sha256" not in m_list.settings
+
+        m_tuple = local_model.LocalModel(
+            model_id="qwen4",
+            weights_path=(w1, w2),
+            server="Magnitude 0.3.34",
+        )
+        assert m_tuple.settings["weights"] == expected_entries[:2]
+
+        m_str = local_model.LocalModel(
+            model_id="qwen4",
+            weights_path=str(w1),
+            server="Magnitude 0.3.34",
+        )
+        assert m_str.settings["weights"] == [expected_entries[0]]
+
+        # Deep copy: mutating outer dict, list, and inner dicts does not affect model
+        snap = m_list.settings
+        snap["server"] = "mutated"
+        snap["weights"][0]["file"] = "hacked"
+        snap["weights"][1]["bytes"] = 999
+        snap["weights"].pop()
+        snap["weights"].append({"file": "x", "bytes": 0, "sha256": "0" * 64})
+        assert m_list.settings["server"] == "Magnitude 0.3.34"
+        assert m_list.settings["weights"] == expected_entries
+
+        # Two distinct files in different folders with the same basename are distinct files
+        same_name_other = w2_dir / "part1-weights.gguf"
+        same_name_other.write_bytes(b"different-part")
+        m_same_basename = local_model.LocalModel(
+            model_id="qwen4",
+            weights_path=[w1, same_name_other],
+            server="Magnitude 0.3.34",
+        )
+        assert len(m_same_basename.settings["weights"]) == 2
+        assert m_same_basename.settings["weights"][0]["sha256"] != m_same_basename.settings["weights"][1]["sha256"]
+
+        # Resume refuses reordered weights or changed second file
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "Q1"}, {"id": "q2", "question": "Q2"}],
+        )
+
+        def ok_handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            return _json_response(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                }
+            )
+
+        with FakeHTTPServer(ok_handler) as srv:
+            m_run = local_model.LocalModel(
+                model_id="qwen4",
+                base_url=srv.base_url,
+                weights_path=[w1, w2],
+                server="Magnitude 0.3.34",
+            )
+            agent.run_agent(
+                root=ws["root"],
+                model=m_run,
+                split="dev",
+                store_path=ws["store"],
+                name="multi-w-resume",
+                limit=1,
+                toolbox=_DummyToolbox(),
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+            # Reordered list -> refused
+            m_reordered = local_model.LocalModel(
+                model_id="qwen4",
+                base_url=srv.base_url,
+                weights_path=[w2, w1],
+                server="Magnitude 0.3.34",
+            )
+            with pytest.raises(agent.AgentError, match="model_settings"):
+                agent.run_agent(
+                    root=ws["root"],
+                    model=m_reordered,
+                    split="dev",
+                    store_path=ws["store"],
+                    name="multi-w-resume",
+                    resume=True,
+                    toolbox=_DummyToolbox(),
+                    clock=_FakeClock(),
+                    git_info_fn=_fake_git_info,
+                )
+
+            # Subset of weights -> refused
+            m_subset = local_model.LocalModel(
+                model_id="qwen4",
+                base_url=srv.base_url,
+                weights_path=[w1],
+                server="Magnitude 0.3.34",
+            )
+            with pytest.raises(agent.AgentError, match="model_settings"):
+                agent.run_agent(
+                    root=ws["root"],
+                    model=m_subset,
+                    split="dev",
+                    store_path=ws["store"],
+                    name="multi-w-resume",
+                    resume=True,
+                    toolbox=_DummyToolbox(),
+                    clock=_FakeClock(),
+                    git_info_fn=_fake_git_info,
+                )
+
+            # Changing second file bytes -> refused
+            w2.write_bytes(b"ngram-table-modified")
+            m_modified = local_model.LocalModel(
+                model_id="qwen4",
+                base_url=srv.base_url,
+                weights_path=[w1, w2],
+                server="Magnitude 0.3.34",
+            )
+            with pytest.raises(agent.AgentError, match="model_settings"):
+                agent.run_agent(
+                    root=ws["root"],
+                    model=m_modified,
+                    split="dev",
+                    store_path=ws["store"],
+                    name="multi-w-resume",
+                    resume=True,
+                    toolbox=_DummyToolbox(),
+                    clock=_FakeClock(),
+                    git_info_fn=_fake_git_info,
+                )
+
+    def test_weights_validation_errors_empty_missing_duplicate_and_bad_types(
+        self, tmp_path: Path
+    ) -> None:
+        w1 = _make_weights(tmp_path, "first.gguf", b"aaa")
+        w2 = _make_weights(tmp_path, "second.gguf", b"bbb")
+        sub = tmp_path / "weights" / "nested"
+        sub.mkdir(parents=True, exist_ok=True)
+        missing = tmp_path / "weights" / "ghost-part.gguf"
+
+        # Empty list / tuple
+        for empty in ([], ()):
+            with pytest.raises(ValueError):
+                local_model.LocalModel(model_id="m1", weights_path=empty, server="Magnitude 1.0")
+
+        # Missing single file or missing in list names the missing file
+        with pytest.raises(ValueError, match="ghost-part.gguf"):
+            local_model.LocalModel(model_id="m1", weights_path=missing, server="Magnitude 1.0")
+        with pytest.raises(ValueError, match="ghost-part.gguf"):
+            local_model.LocalModel(model_id="m1", weights_path=[w1, missing, w2], server="Magnitude 1.0")
+
+        # Directory in list names the directory
+        with pytest.raises(ValueError, match="nested"):
+            local_model.LocalModel(model_id="m1", weights_path=[w1, sub], server="Magnitude 1.0")
+
+        # Duplicate exact path or equivalent path via '..'
+        with pytest.raises(ValueError, match="first.gguf"):
+            local_model.LocalModel(model_id="m1", weights_path=[w1, w1], server="Magnitude 1.0")
+        equiv_w1 = sub / ".." / "first.gguf"
+        with pytest.raises(ValueError, match="first.gguf"):
+            local_model.LocalModel(model_id="m1", weights_path=[w1, w2, equiv_w1], server="Magnitude 1.0")
+
+        # Bad types or blank strings
+        for bad_weights in (123, None, {w1}, [w1, 123], [w1, None], [""], ["   "]):
+            with pytest.raises(ValueError):
+                local_model.LocalModel(
+                    model_id="m1",
+                    weights_path=bad_weights,  # type: ignore[arg-type]
+                    server="Magnitude 1.0",
+                )
+
+    def test_cli_multi_weights_and_errors(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
+        w1 = _make_weights(tmp_path, "part1.gguf", b"part-one")
+        w2 = _make_weights(tmp_path, "part2.gguf", b"part-two-longer")
+
+        def ok_handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            return _json_response(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                }
+            )
+
+        with FakeHTTPServer(ok_handler) as srv:
+            rc = agent.main(
+                [
+                    "run",
+                    "--model",
+                    "local:qwen4",
+                    "--base-url",
+                    srv.base_url,
+                    "--weights",
+                    str(w1),
+                    str(w2),
+                    "--server",
+                    "Magnitude 0.3.34",
+                    "--split",
+                    "dev",
+                    "--store",
+                    str(ws["store"]),
+                    "--name",
+                    "cli-multi-w",
+                ],
+                root=ws["root"],
+            )
+            assert rc == 0
+            capsys.readouterr()
+            meta = json.loads(
+                (ws["root"] / "runs" / "cli-multi-w" / "run.json").read_text(encoding="utf-8")
+            )
+            assert meta["model_settings"]["weights"] == [
+                {
+                    "file": "part1.gguf",
+                    "bytes": len(b"part-one"),
+                    "sha256": hashlib.sha256(b"part-one").hexdigest(),
+                },
+                {
+                    "file": "part2.gguf",
+                    "bytes": len(b"part-two-longer"),
+                    "sha256": hashlib.sha256(b"part-two-longer").hexdigest(),
+                },
+            ]
+
+            # Repeated --weights flag also collects all paths in order
+            rc_rep = agent.main(
+                [
+                    "run",
+                    "--model",
+                    "local:qwen4",
+                    "--base-url",
+                    srv.base_url,
+                    "--weights",
+                    str(w1),
+                    "--weights",
+                    str(w2),
+                    "--server",
+                    "Magnitude 0.3.34",
+                    "--split",
+                    "dev",
+                    "--store",
+                    str(ws["store"]),
+                    "--name",
+                    "cli-multi-w-rep",
+                ],
+                root=ws["root"],
+            )
+            assert rc_rep == 0
+            capsys.readouterr()
+            meta_rep = json.loads(
+                (ws["root"] / "runs" / "cli-multi-w-rep" / "run.json").read_text(encoding="utf-8")
+            )
+            assert meta_rep["model_settings"]["weights"] == meta["model_settings"]["weights"]
+
+        # Repeated --weights fails before creating run dir
+        rc_dup = agent.main(
+            [
+                "run",
+                "--model",
+                "local:qwen4",
+                "--weights",
+                str(w1),
+                str(w1),
+                "--server",
+                "Magnitude 0.3.34",
+                "--split",
+                "dev",
+                "--store",
+                str(ws["store"]),
+                "--name",
+                "cli-dup-w",
+            ],
+            root=ws["root"],
+        )
+        assert rc_dup == 1
+        assert "part1.gguf" in capsys.readouterr().err
+        assert not (ws["root"] / "runs" / "cli-dup-w").exists()
+
+        # Missing second file fails and names it
+        rc_miss = agent.main(
+            [
+                "run",
+                "--model",
+                "local:qwen4",
+                "--weights",
+                str(w1),
+                str(tmp_path / "missing-second.gguf"),
+                "--server",
+                "Magnitude 0.3.34",
+                "--split",
+                "dev",
+                "--store",
+                str(ws["store"]),
+                "--name",
+                "cli-miss-w",
+            ],
+            root=ws["root"],
+        )
+        assert rc_miss == 1
+        assert "missing-second.gguf" in capsys.readouterr().err
+        assert not (ws["root"] / "runs" / "cli-miss-w").exists()
+
+        # Empty weights list via build_model raises AgentError
+        with pytest.raises(agent.AgentError):
+            agent.build_model("local:qwen4", weights=[], server="Magnitude 0.3.34")
+
+    @pytest.mark.parametrize(
+        "func_obj",
+        [
+            {"arguments": '{"expression": "1+1"}'},
+            {"name": None, "arguments": '{"expression": "1+1"}'},
+            {"name": "", "arguments": '{"expression": "1+1"}'},
+            {"name": "   \t\n", "arguments": '{"expression": "1+1"}'},
+            {"name": 123, "arguments": '{"expression": "1+1"}'},
+            {"name": True, "arguments": '{"expression": "1+1"}'},
+            {"name": [], "arguments": '{"expression": "1+1"}'},
+            {"name": {}, "arguments": '{"expression": "1+1"}'},
+        ],
+    )
+    def test_p41_unnamed_tool_continues_with_unnamed_tool_and_recovers(
+        self, tmp_path: Path, func_obj: dict[str, Any]
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
+        weights = _make_weights(tmp_path)
+        replies = [
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {"id": "tc_anon", "type": "function", "function": func_obj}
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+            ),
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "recovered-from-unnamed"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 25, "completion_tokens": 4},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = replies[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="unnamed-tool-run",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+            assert summary["answered"] == 1
+            assert summary["tool_calls"] == 1
+            assert summary["tool_errors"] == 1
+            assert len(srv.requests) == 2
+
+            # Request 2 carries assistant tool_call with name "unnamed_tool" and the tool error
+            req2_msgs = srv.requests[1]["json"]["messages"]
+            assert req2_msgs[2]["tool_calls"][0]["function"]["name"] == "unnamed_tool"
+            assert req2_msgs[3]["role"] == "tool"
+            assert req2_msgs[3]["tool_call_id"] == "tc_anon"
+            err_obj = json.loads(req2_msgs[3]["content"])
+            assert "unnamed_tool" in err_obj["error"]
+
+        events = _read_jsonl(ws["root"] / "runs" / "unnamed-tool-run" / "events.jsonl")
+        assert [ev["kind"] for ev in events] == [
+            "model_reply",
+            "tool_call",
+            "tool_error",
+            "model_reply",
+            "final",
+        ]
+        assert events[1]["content"]["name"] == "unnamed_tool"
+        assert events[2]["content"]["name"] == "unnamed_tool"
+        assert "unnamed_tool" in events[2]["content"]["error"]
+        assert _read_jsonl(ws["root"] / "runs" / "unnamed-tool-run" / "responses.jsonl") == [
+            {"id": "q1", "response": "recovered-from-unnamed"}
+        ]
+
+    @pytest.mark.parametrize(
+        "depth,as_string,container",
+        [
+            (9600, False, "dict"),
+            (20000, False, "dict"),
+            (9600, False, "list"),
+            (20000, False, "list"),
+            (9600, True, "dict"),
+            (20000, True, "dict"),
+            (9600, True, "list"),
+            (20000, True, "list"),
+        ],
+    )
+    def test_p41_deeply_nested_arguments_never_raise_recursion_error(
+        self, tmp_path: Path, depth: int, as_string: bool, container: str
+    ) -> None:
+        weights = _make_weights(tmp_path)
+        nested = (
+            ('{"a":' * depth + "1" + "}" * depth)
+            if container == "dict"
+            else ("[" * depth + "1" + "]" * depth)
+        )
+        if as_string:
+            args_json = json.dumps(nested)
+        else:
+            args_json = nested
+        raw_body = (
+            '{"choices":[{"message":{"role":"assistant","content":"","tool_calls":['
+            '{"id":"tc_deep","type":"function","function":{"name":"calculate","arguments":'
+            + args_json
+            + '}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+        ).encode("utf-8")
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            return 200, {"Content-Type": "application/json"}, raw_body
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            try:
+                reply = model.step([{"role": "user", "content": "hi"}], [])
+            except models.ModelError as exc:
+                assert exc.retryable is False
+                assert "200" in str(exc)
+            else:
+                assert len(reply.tool_calls) == 1
+                args = reply.tool_calls[0].arguments
+                assert list(args.keys()) == ["invalid_arguments"]
+                assert isinstance(args["invalid_arguments"], str)
+                assert len(args["invalid_arguments"]) > 0
+
+    def test_p41_deep_dict_object_9600_recovers_end_to_end_via_invalid_arguments(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
+        weights = _make_weights(tmp_path)
+        deep_obj = '{"a":' * 9600 + "1" + "}" * 9600
+        body1 = (
+            '{"choices":[{"message":{"role":"assistant","content":"","tool_calls":['
+            '{"id":"tc_deep","type":"function","function":{"name":"calculate","arguments":'
+            + deep_obj
+            + '}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+        ).encode("utf-8")
+        body2 = json.dumps(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "recovered"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 3},
+            }
+        ).encode("utf-8")
+        bodies = [body1, body2]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            out = bodies[idx]
+            idx += 1
+            return 200, {"Content-Type": "application/json"}, out
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="deep-9600",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+            assert summary["answered"] == 1
+            assert summary["tool_calls"] == 1
+            assert summary["tool_errors"] == 1
+            events = _read_jsonl(ws["root"] / "runs" / "deep-9600" / "events.jsonl")
+            tc_ev = next(ev for ev in events if ev["kind"] == "tool_call")
+            assert list(tc_ev["content"]["arguments"].keys()) == ["invalid_arguments"]
+            assert tc_ev["content"]["arguments"]["invalid_arguments"] != ""
+
+    def test_v2_format_retry_exact_http_wire_request_and_events(
+        self, tmp_path: Path
+    ) -> None:
+        ws = _setup_workspace(
+            tmp_path,
+            questions=[{"id": "q1", "question": "What is 2+3?"}],
+            real_store=True,
+        )
+        # Set up v2 files
+        v2_q = tmp_path / "benchmark" / "v2" / "dev" / "questions.jsonl"
+        v2_q.parent.mkdir(parents=True, exist_ok=True)
+        v2_q.write_text(json.dumps({"id": "q1", "question": "What is 2+3?"}) + "\n", encoding="utf-8", newline="\n")
+        (tmp_path / "prompts" / "agent_v2.md").write_text("V2 base prompt.", encoding="utf-8", newline="\n")
+        (tmp_path / "prompts" / "house_rules.md").write_text("House rules.", encoding="utf-8", newline="\n")
+        retry_text = (ROOT / "prompts" / "format_retry.md").read_text(encoding="utf-8")
+        (tmp_path / "prompts" / "format_retry.md").write_text(retry_text, encoding="utf-8", newline="\n")
+
+        weights = _make_weights(tmp_path, "qwen4.gguf", b"q4-weights")
+        bad_first = '{"status": "answered", "value": "5", "company": null, "evidence": []}\nExtra text!'
+        good_second = '{"status": "answered", "value": "5", "company": null, "evidence": []}'
+
+        responses_queue = [
+            # Step 1: tool call
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "c1",
+                                        "type": "function",
+                                        "function": {"name": "calculate", "arguments": '{"expression": "2+3"}'},
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                }
+            ),
+            # Step 2: bad format reply with reasoning
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": bad_first,
+                                "reasoning_content": "Computed 5, answering now.",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 150, "completion_tokens": 30},
+                }
+            ),
+            # Step 3: format retry reply -> clean JSON
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": good_second,
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 210, "completion_tokens": 18},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = responses_queue[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="qwen4",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 0.3.34",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="v2-http-retry",
+                benchmark="v2",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+            expected_wire_tools = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t["name"],
+                        "description": t["description"],
+                        "parameters": t["input_schema"],
+                    },
+                }
+                for t in tools.TOOLS
+            ]
+
+            assert len(srv.requests) == 3
+            # Exact HTTP request body of the format_retry call (request 3)
+            assert srv.requests[2]["json"] == {
+                "model": "qwen4",
+                "messages": [
+                    {"role": "system", "content": "V2 base prompt.\n\nHouse rules."},
+                    {"role": "user", "content": "What is 2+3?"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "c1",
+                                "type": "function",
+                                "function": {
+                                    "name": "calculate",
+                                    "arguments": '{"expression": "2+3"}',
+                                },
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "c1", "content": '{"result": "5"}'},
+                    {
+                        "role": "assistant",
+                        "content": bad_first,
+                        "reasoning_content": "Computed 5, answering now.",
+                    },
+                    {"role": "user", "content": retry_text},
+                ],
+                "tools": expected_wire_tools,
+                "temperature": 0,
+                "seed": 2027,
+                "max_tokens": 8192,
+                "stream": False,
+            }
+
+        run_dir = ws["root"] / "runs" / "v2-http-retry"
+        assert summary["steps"] == 3
+        assert summary["tool_calls"] == 1
+        assert summary["input_tokens"] == 460
+        assert summary["output_tokens"] == 68
+        assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "q1", "response": good_second}]
+
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert [(ev["step"], ev["kind"]) for ev in events] == [
+            (1, "model_reply"),
+            (1, "tool_call"),
+            (1, "tool_result"),
+            (2, "model_reply"),
+            (2, "format_retry"),
+            (3, "model_reply"),
+            (3, "final"),
+        ]
+        assert events[4]["content"] == {"text": bad_first}
+        assert events[4]["ms"] == 0
+        assert events[6]["content"] == good_second
+        assert events[6]["ms"] == 0
+
 

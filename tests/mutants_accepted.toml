@@ -501,7 +501,8 @@ ids = [
   "7da7804e26",  # agent.py module: swap order | "benchmark", "split" -> "split", "benchmark"
   "920a878e78",  # agent.py module: swap order | "split", "prompt_sha256" -> "prompt_sha256", "split"
   "74a2611b8b",  # agent.py module: swap order | "prompt_sha256", "house_rules_sha256" -> "house_rules_sha256", "prompt_sha256"
-  "f8df28638d",  # agent.py module: swap order | "house_rules_sha256", "questions_sha256" -> "questions_sha256", "house_rules_sha256"
+  "ab8cb5bf0d",  # agent.py module: swap order | "house_rules_sha256", "format_retry_sha256" -> "format_retry_sha256", "house_rules_sha256"
+  "8ee3079e17",  # agent.py module: swap order | "format_retry_sha256", "questions_sha256" -> "questions_sha256", "format_retry_sha256"
   "71ff7814df",  # agent.py module: swap order | "questions_sha256", "store_sha256" -> "store_sha256", "questions_sha256"
   "8e7bcabab6",  # agent.py module: swap order | "store_sha256", "max_steps" -> "max_steps", "store_sha256"
   "6a24f8a817",  # agent.py _sanitize_json_value: comparison | < -> <=
@@ -528,6 +529,7 @@ ids = [
   "4c22923bd9",  # agent.py _validate_resume_meta: swap order | json.JSONDecodeError, ValueError -> ValueError, json.JSONDecodeError
   "a84ed5e8dc",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
   "8fbd25b223",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
+  "cd48f958b5",  # agent.py _prepare_run_inputs: other text | "utf-8" -> 'utf-8~'
   "837ed5cd1d",  # agent.py _build_parser: other text | "Run the financial Q&A agent on benchmark questions." -> 'Run the financial Q&A agent on benchmark questions.~'
   "f8c5a41916",  # agent.py _build_parser: other text | "command" -> 'command~'
   "3c1224c5d2",  # agent.py _build_parser: other text | "Run the agent on a benchmark split." -> 'Run the agent on a benchmark split.~'
@@ -1209,10 +1211,9 @@ ids = [
 reason = "Equivalent in Python for local_model.py: encoding name normalization ('utf-8~' maps to utf_8), and tuple order in isinstance/except/membership/any()."
 ids = [
   "b8f3d59003",  # local_model.py module: swap order | "context_length_exceeded", "exceed_context_size" -> "exceed_context_size", "context_length_exceeded"
-  "9cb744451e",  # local_model.py module: swap order | "exceed", "maximum" -> "maximum", "exceed"
-  "a88ddb351b",  # local_model.py module: swap order | "maximum", "too long" -> "too long", "maximum"
-  "77caf3b258",  # local_model.py module: swap order | "context size", "context length" -> "context length", "context size"
-  "805ddbf765",  # local_model.py module: swap order | "context length", "context window" -> "context window", "context length"
+  "df088bf80f",  # local_model.py _resolve_weights: swap order | str, Path -> Path, str
+  "df9eda9d67",  # local_model.py _resolve_weights: swap order | list, tuple -> tuple, list
+  "bcfb2bc0d5",  # local_model.py _resolve_weights: swap order | str, Path -> Path, str
   "6512792691",  # local_model.py _validate_timeout: swap order | int, float -> float, int
   "973d0bad4c",  # local_model.py _format_messages: swap order | "system", "user" -> "user", "system"
   "6282e12f2e",  # local_model.py _parse_tool_arguments: swap order | ValueError, RecursionError -> RecursionError, ValueError
@@ -1231,4 +1232,10 @@ reason = "No written rule fixes the starting index or stride of generated synthe
 ids = [
   "52d6427725",  # local_model.py LocalModel.__init__: plus one | 0 -> 1
   "dd5d6db101",  # local_model.py LocalModel._next_call_id: plus one | 1 -> 2
+]
+
+[[accepted]]
+reason = "No written rule fixes the exact placeholder text inside invalid_arguments when json.dumps hits RecursionError on deeply nested object arguments, only that it stays as invalid_arguments without crashing."
+ids = [
+  "025c74469e",  # local_model.py _stringify_invalid_args: other text | "<arguments exceeded maximum nesting depth>" -> '<arguments exceeded maximum nesting depth>~'
 ]

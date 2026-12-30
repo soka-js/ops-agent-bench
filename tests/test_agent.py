@@ -2713,6 +2713,7 @@ class TestV2BenchmarkAndP15Tokens:
         v1_prompt: str = "V1 prompt body.  \n\n",
         v2_prompt: str = "V2 prompt body.  \t\n\n",
         house_rules: str | None = "# House rules\nRule 1.  \n\n",
+        format_retry: str | None = "Please send valid JSON only.\n",
     ) -> dict[str, Path]:
         ws = _setup_workspace(
             tmp_path,
@@ -2740,11 +2741,16 @@ class TestV2BenchmarkAndP15Tokens:
         if house_rules is not None:
             rules_path.write_text(house_rules, encoding="utf-8", newline="\n")
 
+        retry_path = tmp_path / "prompts" / "format_retry.md"
+        if format_retry is not None:
+            retry_path.write_text(format_retry, encoding="utf-8", newline="\n")
+
         return {
             **ws,
             "v2_questions": v2_q_path,
             "v2_prompt": v2_prompt_path,
             "house_rules": rules_path,
+            "format_retry": retry_path,
         }
 
     def test_v1_and_v2_system_messages_default_prompts_and_run_json_order(
@@ -2779,12 +2785,15 @@ class TestV2BenchmarkAndP15Tokens:
         )
         assert v1_keys.index("benchmark") + 1 == v1_keys.index("split")
         assert v1_keys.index("prompt_sha256") + 1 == v1_keys.index("house_rules_sha256")
+        assert v1_keys.index("house_rules_sha256") + 1 == v1_keys.index("format_retry_sha256")
         assert meta_v1["benchmark"] == "v1"
         assert meta_v1["prompt_file"] == "prompts/agent_v1.md"
         assert meta_v1["house_rules_sha256"] is None
+        assert meta_v1["format_retry_sha256"] is None
 
-        # v1 still works when house_rules.md does NOT exist at all
+        # v1 still works when house_rules.md and format_retry.md do NOT exist at all
         ws["house_rules"].unlink()
+        ws["format_retry"].unlink()
         m_v1_no_rules = models.ScriptedModel([models.ModelReply(text="ok", usage=models.Usage(1, 1))], name="m")
         meta_v1_nr = agent.run_agent(
             root=ws["root"],
@@ -2798,15 +2807,17 @@ class TestV2BenchmarkAndP15Tokens:
             git_info_fn=_fake_git_info,
         )
         assert meta_v1_nr["house_rules_sha256"] is None
+        assert meta_v1_nr["format_retry_sha256"] is None
         assert m_v1_no_rules.calls[0][0][0] == {"role": "system", "content": "V1 prompt body.  \n\n"}
 
-        # Restore house_rules.md for v2 run
+        # Restore house_rules.md and format_retry.md for v2 run
         rules_text = "# House rules\nRule 1.  \n\n"
         ws["house_rules"].write_text(rules_text, encoding="utf-8", newline="\n")
+        ws["format_retry"].write_text("Please send valid JSON only.\n", encoding="utf-8", newline="\n")
         m_v2 = models.ScriptedModel(
             [
-                models.ModelReply(text="b1", usage=models.Usage(2, 3)),
-                models.ModelReply(text="b2", usage=models.Usage(2, 3)),
+                models.ModelReply(text=models.NO_ANSWER_RESPONSE, usage=models.Usage(2, 3)),
+                models.ModelReply(text=models.NO_ANSWER_RESPONSE, usage=models.Usage(2, 3)),
             ],
             name="m-v2",
         )
@@ -2830,10 +2841,12 @@ class TestV2BenchmarkAndP15Tokens:
         )
         assert v2_keys.index("benchmark") + 1 == v2_keys.index("split")
         assert v2_keys.index("prompt_sha256") + 1 == v2_keys.index("house_rules_sha256")
+        assert v2_keys.index("house_rules_sha256") + 1 == v2_keys.index("format_retry_sha256")
         assert meta_v2["benchmark"] == "v2"
         assert meta_v2["prompt_file"] == "prompts/agent_v2.md"
         assert meta_v2["prompt_sha256"] == hashlib.sha256(ws["v2_prompt"].read_bytes()).hexdigest()
         assert meta_v2["house_rules_sha256"] == hashlib.sha256(ws["house_rules"].read_bytes()).hexdigest()
+        assert meta_v2["format_retry_sha256"] == hashlib.sha256(ws["format_retry"].read_bytes()).hexdigest()
         assert meta_v2["questions_sha256"] == hashlib.sha256(ws["v2_questions"].read_bytes()).hexdigest()
 
         # CLI --benchmark v1, --benchmark v2, and invalid --benchmark v3
@@ -3083,10 +3096,11 @@ class TestV2BenchmarkAndP15Tokens:
         assert (v1_dir / "events.jsonl").read_bytes() == v1_orig_ev
         assert (v1_dir / "responses.jsonl").read_bytes() == v1_orig_resp
 
-        # 3) Legacy run.json (without 'benchmark' and 'house_rules_sha256')
+        # 3) Legacy run.json (without 'benchmark', 'house_rules_sha256', and 'format_retry_sha256')
         legacy_obj = json.loads(v1_orig_meta.decode("utf-8"))
         del legacy_obj["benchmark"]
         del legacy_obj["house_rules_sha256"]
+        del legacy_obj["format_retry_sha256"]
         legacy_bytes = (json.dumps(legacy_obj, indent=2) + "\n").encode("utf-8")
         (v1_dir / "run.json").write_bytes(legacy_bytes)
 
@@ -3490,5 +3504,639 @@ class TestE8ModelsAndAgentFeatures:
         assert events[0]["content"]["finish_reason"] == "length"
         assert events[1]["kind"] == "final"
         assert events[1]["content"] == ""
+        assert events[1]["ms"] == 0
+
+
+class TestE9FormatRetry:
+    def _setup_v2_ws(
+        self,
+        tmp_path: Path,
+        questions: list[dict[str, str]] | None = None,
+        format_retry: str | None = None,
+    ) -> dict[str, Path]:
+        q_list = questions or [
+            {"id": "v2-q1", "question": "What are assets of ACME?"},
+            {"id": "v2-q2", "question": "What is equity of BETA?"},
+        ]
+        q_path = tmp_path / "benchmark" / "v2" / "dev" / "questions.jsonl"
+        q_path.parent.mkdir(parents=True, exist_ok=True)
+        q_path.write_text(
+            "".join(json.dumps(q, ensure_ascii=False) + "\n" for q in q_list),
+            encoding="utf-8",
+            newline="\n",
+        )
+        v1_q = tmp_path / "benchmark" / "v1" / "dev" / "questions.jsonl"
+        v1_q.parent.mkdir(parents=True, exist_ok=True)
+        v1_q.write_text(
+            "".join(json.dumps(q, ensure_ascii=False) + "\n" for q in q_list),
+            encoding="utf-8",
+            newline="\n",
+        )
+        prompts_dir = tmp_path / "prompts"
+        prompts_dir.mkdir(parents=True, exist_ok=True)
+        (prompts_dir / "agent_v1.md").write_text("V1 prompt.", encoding="utf-8", newline="\n")
+        (prompts_dir / "agent_v2.md").write_text("V2 prompt.", encoding="utf-8", newline="\n")
+        (prompts_dir / "house_rules.md").write_text("House rules.", encoding="utf-8", newline="\n")
+
+        retry_path = prompts_dir / "format_retry.md"
+        default_retry = (ROOT / "prompts" / "format_retry.md").read_text(encoding="utf-8")
+        if format_retry is None:
+            retry_path.write_text(default_retry, encoding="utf-8", newline="\n")
+        elif format_retry != "__MISSING__":
+            retry_path.write_text(format_retry, encoding="utf-8", newline="\n")
+
+        store_path = tmp_path / "build" / "store.duckdb"
+        store_path.parent.mkdir(parents=True, exist_ok=True)
+        store_path.write_bytes(b"fake-store")
+
+        return {
+            "root": tmp_path,
+            "store": store_path,
+            "format_retry": retry_path,
+            "format_retry_text": default_retry if format_retry is None else format_retry,  # type: ignore[dict-item]
+        }
+
+    def test_v2_format_retry_with_and_without_reasoning_exact_messages_tools_and_events(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(tmp_path)
+        retry_text = ws["format_retry"].read_text(encoding="utf-8")
+        bad_q1 = '{"status": "no_answer", "value": null, "company": null, "evidence": []}\nBecause no data.'
+        good_q1 = models.NO_ANSWER_RESPONSE
+        bad_q2 = ""  # Empty string with finish_reason="stop" -> parse_response("") is None -> retries!
+        good_q2 = '{"status": "answered", "value": "100", "company": null, "evidence": []}'
+
+        model = models.ScriptedModel(
+            [
+                # q1 step 1: tool call
+                models.ModelReply(
+                    text="Looking up.",
+                    tool_calls=(models.ToolCall("tc1", "calculate", {"expression": "1+1"}),),
+                    usage=models.Usage(10, 5),
+                ),
+                # q1 step 2: invalid JSON with reasoning
+                models.ModelReply(
+                    text=bad_q1,
+                    tool_calls=(),
+                    usage=models.Usage(20, 12),
+                    reasoning="Checking format.",
+                    finish_reason="stop",
+                ),
+                # q1 step 3 (format_retry): valid JSON
+                models.ModelReply(
+                    text=good_q1,
+                    tool_calls=(),
+                    usage=models.Usage(30, 8),
+                    finish_reason="stop",
+                ),
+                # q2 step 1: empty string WITHOUT reasoning
+                models.ModelReply(
+                    text=bad_q2,
+                    tool_calls=(),
+                    usage=models.Usage(15, 1),
+                    reasoning="",
+                    finish_reason="stop",
+                ),
+                # q2 step 2 (format_retry): valid JSON
+                models.ModelReply(
+                    text=good_q2,
+                    tool_calls=(),
+                    usage=models.Usage(25, 10),
+                    finish_reason="stop",
+                ),
+            ],
+            name="m-retry",
+        )
+        summary = agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="v2-retry-ok",
+            benchmark="v2",
+            toolbox=FakeToolbox(lambda n, a: {"result": "2"}),
+            clock=FakeClock(step_s=0.05),
+            git_info_fn=_fake_git_info,
+        )
+
+        # Exact messages and tools on q1's retry call (model.calls[2])
+        assert model.calls[2][1] == tools.TOOLS
+        assert model.calls[2][0] == [
+            {"role": "system", "content": "V2 prompt.\n\nHouse rules."},
+            {"role": "user", "content": "What are assets of ACME?"},
+            {
+                "role": "assistant",
+                "content": "Looking up.",
+                "tool_calls": [{"id": "tc1", "name": "calculate", "arguments": {"expression": "1+1"}}],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "tc1",
+                "name": "calculate",
+                "content": '{"result": "2"}',
+                "is_error": False,
+            },
+            {
+                "role": "assistant",
+                "content": bad_q1,
+                "reasoning": "Checking format.",
+            },
+            {"role": "user", "content": retry_text},
+        ]
+
+        # Exact messages and tools on q2's retry call (model.calls[4]) - no 'reasoning' key when empty
+        assert model.calls[4][1] == tools.TOOLS
+        assert model.calls[4][0] == [
+            {"role": "system", "content": "V2 prompt.\n\nHouse rules."},
+            {"role": "user", "content": "What is equity of BETA?"},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": retry_text},
+        ]
+
+        run_dir = ws["root"] / "runs" / "v2-retry-ok"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "v2-q1", "response": good_q1},
+            {"id": "v2-q2", "response": good_q2},
+        ]
+        assert summary["steps"] == 5
+        assert summary["tool_calls"] == 1
+        assert summary["input_tokens"] == 100
+        assert summary["output_tokens"] == 36
+
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert [(ev["question_id"], ev["step"], ev["kind"]) for ev in events] == [
+            ("v2-q1", 1, "model_reply"),
+            ("v2-q1", 1, "tool_call"),
+            ("v2-q1", 1, "tool_result"),
+            ("v2-q1", 2, "model_reply"),
+            ("v2-q1", 2, "format_retry"),
+            ("v2-q1", 3, "model_reply"),
+            ("v2-q1", 3, "final"),
+            ("v2-q2", 1, "model_reply"),
+            ("v2-q2", 1, "format_retry"),
+            ("v2-q2", 2, "model_reply"),
+            ("v2-q2", 2, "final"),
+        ]
+        assert events[4]["content"] == {"text": bad_q1}
+        assert events[4]["ms"] == 0
+        assert "input_tokens" not in events[4]
+        assert events[6]["content"] == good_q1
+        assert events[6]["ms"] == 0
+        assert events[8]["content"] == {"text": ""}
+        assert events[8]["ms"] == 0
+        assert events[10]["content"] == good_q2
+
+    def test_v2_valid_first_response_and_length_cut_first_response_do_not_retry(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(tmp_path)
+        valid_json = '{"status": "answered", "value": null, "company": "ACME", "evidence": []}'
+        model = models.ScriptedModel(
+            [
+                # q1: valid JSON -> no format_retry
+                models.ModelReply(text=valid_json, tool_calls=(), usage=models.Usage(10, 5), finish_reason="stop"),
+                # q2: invalid/truncated JSON with finish_reason="length" -> no format_retry, response ""
+                models.ModelReply(text='{"status": "answ', tool_calls=(), usage=models.Usage(10, 8192), finish_reason="length"),
+            ],
+            name="m-noretry",
+        )
+        summary = agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="v2-no-retry",
+            benchmark="v2",
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert len(model.calls) == 2
+        assert summary["steps"] == 2
+        run_dir = ws["root"] / "runs" / "v2-no-retry"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "v2-q1", "response": valid_json},
+            {"id": "v2-q2", "response": ""},
+        ]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert [ev["kind"] for ev in events] == ["model_reply", "final", "model_reply", "final"]
+        assert all(ev["kind"] != "format_retry" for ev in events)
+
+    def test_v2_second_call_outcomes_bad_text_length_context_full_and_tool_calls(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(
+            tmp_path,
+            questions=[
+                {"id": "q1", "question": "Still bad on retry"},
+                {"id": "q2", "question": "Length cut on retry"},
+                {"id": "q3", "question": "Context full on retry"},
+                {"id": "q4", "question": "Tool call on retry"},
+                {"id": "q5", "question": "Tool call + length on retry"},
+            ],
+        )
+        model = models.ScriptedModel(
+            [
+                # q1: bad -> still bad -> keeps second text, no 3rd call
+                models.ModelReply(text="first bad", usage=models.Usage(10, 5), finish_reason="stop"),
+                models.ModelReply(text="second still bad", usage=models.Usage(20, 6), finish_reason="stop"),
+                # q2: bad -> length cut -> response ""
+                models.ModelReply(text="first bad 2", usage=models.Usage(10, 5), finish_reason="stop"),
+                models.ModelReply(
+                    text=models.NO_ANSWER_RESPONSE,
+                    usage=models.Usage(20, 8192),
+                    finish_reason="length",
+                ),
+                # q3: bad -> ContextFull -> context_full event, response "", continues to q4
+                models.ModelReply(text="first bad 3", usage=models.Usage(10, 5), finish_reason="stop"),
+                models.ContextFull("HTTP 400: context_length_exceeded"),
+                # q4: bad -> asks for tool -> tool NOT called, no tool_call event, keeps FIRST text
+                models.ModelReply(text="first bad 4", usage=models.Usage(10, 5), finish_reason="stop"),
+                models.ModelReply(
+                    text="calling tool anyway",
+                    tool_calls=(models.ToolCall("tc_nope", "calculate", {"expression": "1+1"}),),
+                    usage=models.Usage(20, 7),
+                    finish_reason="tool_calls",
+                ),
+                # q5: bad -> asks for tool with finish_reason="length" -> tool NOT called, keeps FIRST text
+                models.ModelReply(text="first bad 5", usage=models.Usage(10, 5), finish_reason="stop"),
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc_nope2", "calculate", {"expression": "2+2"}),),
+                    usage=models.Usage(20, 7),
+                    finish_reason="length",
+                ),
+            ],
+            name="m-outcomes",
+        )
+        toolbox = FakeToolbox(lambda n, a: (_ for _ in ()).throw(AssertionError("tool must not run")))
+        summary = agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="v2-outcomes",
+            benchmark="v2",
+            toolbox=toolbox,
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+
+        assert toolbox.calls == []
+        assert len(model.calls) == 10  # Exactly 2 calls per question, never a 3rd
+        assert summary["answered"] == 5
+        assert summary["tool_calls"] == 0
+        assert summary["tool_errors"] == 0
+        assert summary["steps"] == 9  # q3's second call raised ContextFull (no model_reply)
+
+        run_dir = ws["root"] / "runs" / "v2-outcomes"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "q1", "response": "second still bad"},
+            {"id": "q2", "response": ""},
+            {"id": "q3", "response": ""},
+            {"id": "q4", "response": "first bad 4"},
+            {"id": "q5", "response": "first bad 5"},
+        ]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert [(ev["question_id"], ev["step"], ev["kind"]) for ev in events] == [
+            ("q1", 1, "model_reply"),
+            ("q1", 1, "format_retry"),
+            ("q1", 2, "model_reply"),
+            ("q1", 2, "final"),
+            ("q2", 1, "model_reply"),
+            ("q2", 1, "format_retry"),
+            ("q2", 2, "model_reply"),
+            ("q2", 2, "final"),
+            ("q3", 1, "model_reply"),
+            ("q3", 1, "format_retry"),
+            ("q3", 2, "context_full"),
+            ("q4", 1, "model_reply"),
+            ("q4", 1, "format_retry"),
+            ("q4", 2, "model_reply"),
+            ("q4", 2, "final"),
+            ("q5", 1, "model_reply"),
+            ("q5", 1, "format_retry"),
+            ("q5", 2, "model_reply"),
+            ("q5", 2, "final"),
+        ]
+        q4_final = next(ev for ev in events if ev["question_id"] == "q4" and ev["kind"] == "final")
+        assert q4_final["content"] == "first bad 4"
+        q2_final = next(ev for ev in events if ev["question_id"] == "q2" and ev["kind"] == "final")
+        assert q2_final["content"] == ""
+
+        # Resuming this completed run (including q3's context_full after format_retry) succeeds cleanly
+        resumed = agent.run_agent(
+            root=ws["root"],
+            model=models.ScriptedModel([], name="m-outcomes"),
+            split="dev",
+            store_path=ws["store"],
+            name="v2-outcomes",
+            benchmark="v2",
+            resume=True,
+            toolbox=toolbox,
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert resumed["answered"] == 5
+
+    def test_v2_format_retry_does_not_spend_steps_and_max_steps_exhausted_has_no_retry(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(
+            tmp_path,
+            questions=[
+                {"id": "q1", "question": "Answer on last step"},
+                {"id": "q2", "question": "Exhausts max_steps with tools"},
+            ],
+        )
+        good_json = '{"status": "answered", "value": "42", "company": null, "evidence": []}'
+        model = models.ScriptedModel(
+            [
+                # q1 (max_steps=2): step 1 tool, step 2 bad format -> format_retry STILL runs at step 3!
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc1", "calculate", {"expression": "40+2"}),),
+                    usage=models.Usage(10, 5),
+                ),
+                models.ModelReply(text="The answer is 42", usage=models.Usage(20, 6), finish_reason="stop"),
+                models.ModelReply(text=good_json, usage=models.Usage(30, 8), finish_reason="stop"),
+                # q2 (max_steps=2): step 1 tool, step 2 tool -> max_steps exhausted, NO format_retry
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc2", "calculate", {"expression": "1+1"}),),
+                    usage=models.Usage(10, 5),
+                ),
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc3", "calculate", {"expression": "2+2"}),),
+                    usage=models.Usage(15, 5),
+                ),
+            ],
+            name="m-steps",
+        )
+        summary = agent.run_agent(
+            root=ws["root"],
+            model=model,
+            split="dev",
+            store_path=ws["store"],
+            name="v2-last-step",
+            benchmark="v2",
+            max_steps=2,
+            toolbox=FakeToolbox(lambda n, a: {"result": "42"}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+
+        assert summary["answered"] == 2
+        assert summary["steps"] == 5
+        run_dir = ws["root"] / "runs" / "v2-last-step"
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "q1", "response": good_json},
+            {"id": "q2", "response": ""},
+        ]
+        events = _read_jsonl(run_dir / "events.jsonl")
+        assert [(ev["question_id"], ev["step"], ev["kind"]) for ev in events] == [
+            ("q1", 1, "model_reply"),
+            ("q1", 1, "tool_call"),
+            ("q1", 1, "tool_result"),
+            ("q1", 2, "model_reply"),
+            ("q1", 2, "format_retry"),
+            ("q1", 3, "model_reply"),
+            ("q1", 3, "final"),
+            ("q2", 1, "model_reply"),
+            ("q2", 1, "tool_call"),
+            ("q2", 1, "tool_result"),
+            ("q2", 2, "model_reply"),
+            ("q2", 2, "tool_call"),
+            ("q2", 2, "tool_result"),
+            ("q2", 2, "max_steps"),
+        ]
+
+    def test_v2_server_error_in_format_retry_stops_and_resume_restarts_question(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(tmp_path)
+        slept: list[float] = []
+        good_q1 = models.NO_ANSWER_RESPONSE
+        good_q2 = '{"status": "answered", "value": "7", "company": null, "evidence": []}'
+
+        # Part 1: q1 succeeds via retryable error in format_retry; q2 fails fatally in format_retry
+        model1 = models.ScriptedModel(
+            [
+                models.ModelReply(text="bad q1", usage=models.Usage(10, 5)),
+                models.ModelError("temp 503", retryable=True),
+                models.ModelReply(text=good_q1, usage=models.Usage(20, 6)),
+                models.ModelReply(
+                    text="",
+                    tool_calls=(models.ToolCall("tc1", "calculate", {"expression": "3+4"}),),
+                    usage=models.Usage(10, 5),
+                ),
+                models.ModelReply(text="bad q2", usage=models.Usage(15, 5)),
+                models.ModelError("fatal 401 on format retry", retryable=False),
+            ],
+            name="m-err",
+        )
+        with pytest.raises(models.ModelError, match="fatal 401"):
+            agent.run_agent(
+                root=ws["root"],
+                model=model1,
+                split="dev",
+                store_path=ws["store"],
+                name="v2-retry-err",
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {"result": "7"}),
+                sleep_fn=slept.append,
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+        assert slept == [1.0]
+        run_dir = ws["root"] / "runs" / "v2-retry-err"
+        meta_mid = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        assert meta_mid["finished_utc"] is None
+        assert meta_mid["answered"] == 1
+        assert _read_jsonl(run_dir / "responses.jsonl") == [{"id": "v2-q1", "response": good_q1}]
+        ev_mid = _read_jsonl(run_dir / "events.jsonl")
+        assert ev_mid[-2]["kind"] == "format_retry"
+        assert ev_mid[-2]["step"] == 2
+        assert ev_mid[-1]["kind"] == "error"
+        assert ev_mid[-1]["step"] == 3
+
+        # Part 2: resume restarts q2 from step 1 with fresh [system, user] messages
+        model2 = models.ScriptedModel(
+            [models.ModelReply(text=good_q2, usage=models.Usage(12, 4))],
+            name="m-err",
+        )
+        meta_done = agent.run_agent(
+            root=ws["root"],
+            model=model2,
+            split="dev",
+            store_path=ws["store"],
+            name="v2-retry-err",
+            benchmark="v2",
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            sleep_fn=slept.append,
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_done["answered"] == 2
+        assert meta_done["finished_utc"] is not None
+        assert model2.calls[0][0] == [
+            {"role": "system", "content": "V2 prompt.\n\nHouse rules."},
+            {"role": "user", "content": "What is equity of BETA?"},
+        ]
+        assert _read_jsonl(run_dir / "responses.jsonl") == [
+            {"id": "v2-q1", "response": good_q1},
+            {"id": "v2-q2", "response": good_q2},
+        ]
+
+    def test_v2_missing_or_empty_format_retry_fails_before_creating_run_dir(
+        self, tmp_path: Path
+    ) -> None:
+        ws_miss = self._setup_v2_ws(tmp_path / "miss", format_retry="__MISSING__")
+        with pytest.raises(agent.AgentError):
+            agent.run_agent(
+                root=ws_miss["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws_miss["store"],
+                name="v2-no-retry-file",
+                benchmark="v2",
+                toolbox=FakeToolbox(lambda n, a: {}),
+                git_info_fn=_fake_git_info,
+            )
+        assert not (ws_miss["root"] / "runs" / "v2-no-retry-file").exists()
+
+        for idx, content in enumerate(("", "   \n\t\n")):
+            ws_empty = self._setup_v2_ws(tmp_path / f"empty_{idx}", format_retry=content)
+            with pytest.raises(agent.AgentError):
+                agent.run_agent(
+                    root=ws_empty["root"],
+                    model=models.NoAnswerModel(),
+                    split="dev",
+                    store_path=ws_empty["store"],
+                    name="v2-empty-retry-file",
+                    benchmark="v2",
+                    toolbox=FakeToolbox(lambda n, a: {}),
+                    git_info_fn=_fake_git_info,
+                )
+            assert not (ws_empty["root"] / "runs" / "v2-empty-retry-file").exists()
+
+    def test_v1_no_format_retry_and_resume_checks_format_retry_sha256(
+        self, tmp_path: Path
+    ) -> None:
+        ws = self._setup_v2_ws(tmp_path)
+
+        # v1 with invalid text does NOT trigger format_retry even when format_retry.md exists
+        m_v1 = models.ScriptedModel(
+            [models.ModelReply(text="not json in v1", usage=models.Usage(5, 2))],
+            name="m-v1",
+        )
+        meta_v1 = agent.run_agent(
+            root=ws["root"],
+            model=m_v1,
+            split="dev",
+            store_path=ws["store"],
+            name="v1-no-fmt-retry",
+            benchmark="v1",
+            limit=1,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert len(m_v1.calls) == 1
+        assert meta_v1["format_retry_sha256"] is None
+        v1_events = _read_jsonl(ws["root"] / "runs" / "v1-no-fmt-retry" / "events.jsonl")
+        assert [ev["kind"] for ev in v1_events] == ["model_reply", "final"]
+
+        # v1 run.json tampered with non-null format_retry_sha256 is refused on resume
+        v1_meta_path = ws["root"] / "runs" / "v1-no-fmt-retry" / "run.json"
+        tampered_v1 = {**meta_v1, "format_retry_sha256": "deadbeef"}
+        v1_meta_path.write_text(json.dumps(tampered_v1, indent=2) + "\n", encoding="utf-8")
+        with pytest.raises(agent.AgentError, match="format_retry_sha256"):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.ScriptedModel([], name="m-v1"),
+                split="dev",
+                store_path=ws["store"],
+                name="v1-no-fmt-retry",
+                benchmark="v1",
+                resume=True,
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+        # v2 run: --resume refuses when format_retry.md changes or when run.json lacks format_retry_sha256
+        meta_v2 = agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v2-sha-check",
+            benchmark="v2",
+            limit=1,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        v2_dir = ws["root"] / "runs" / "v2-sha-check"
+        orig_meta_bytes = (v2_dir / "run.json").read_bytes()
+        orig_retry_bytes = ws["format_retry"].read_bytes()
+
+        ws["format_retry"].write_text("Different format notice.\n", encoding="utf-8", newline="\n")
+        with pytest.raises(agent.AgentError, match="format_retry_sha256"):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v2-sha-check",
+                benchmark="v2",
+                resume=True,
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v2_dir / "run.json").read_bytes() == orig_meta_bytes
+
+        # Restore file, remove format_retry_sha256 from run.json (legacy v2 run -> treated as null) -> refused!
+        ws["format_retry"].write_bytes(orig_retry_bytes)
+        legacy_v2 = {k: v for k, v in meta_v2.items() if k != "format_retry_sha256"}
+        legacy_bytes = (json.dumps(legacy_v2, indent=2) + "\n").encode("utf-8")
+        (v2_dir / "run.json").write_bytes(legacy_bytes)
+        with pytest.raises(agent.AgentError, match="format_retry_sha256"):
+            agent.run_agent(
+                root=ws["root"],
+                model=models.NoAnswerModel(),
+                split="dev",
+                store_path=ws["store"],
+                name="v2-sha-check",
+                benchmark="v2",
+                resume=True,
+                toolbox=FakeToolbox(lambda n, a: {}),
+                clock=FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+        assert (v2_dir / "run.json").read_bytes() == legacy_bytes
+
+        # Restore run.json and resume v2 cleanly
+        (v2_dir / "run.json").write_bytes(orig_meta_bytes)
+        meta_v2_done = agent.run_agent(
+            root=ws["root"],
+            model=models.NoAnswerModel(),
+            split="dev",
+            store_path=ws["store"],
+            name="v2-sha-check",
+            benchmark="v2",
+            resume=True,
+            toolbox=FakeToolbox(lambda n, a: {}),
+            clock=FakeClock(),
+            git_info_fn=_fake_git_info,
+        )
+        assert meta_v2_done["answered"] == 2
+        assert meta_v2_done["format_retry_sha256"] == hashlib.sha256(orig_retry_bytes).hexdigest()
+
 
 
