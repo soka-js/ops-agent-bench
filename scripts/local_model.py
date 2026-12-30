@@ -82,7 +82,7 @@ def _resolve_weights(
             raise ValueError(f"weights file not found: {raw_item}")
         resolved = path.resolve()
         if resolved in seen:
-            raise ValueError(f"duplicate weights file: {raw_item}")
+            raise ValueError(f"repeated weights file: {raw_item}")
         seen.add(resolved)
         size, sha256 = _file_size_and_sha256(path)
         entries.append({"file": path.name, "bytes": size, "sha256": sha256})
@@ -335,7 +335,9 @@ def _parse_tool_calls(
         else:
             raise _protocol_error(status, "invalid tool_call id", body_text)
         func = raw_tc.get("function")
-        if not isinstance(func, dict):
+        if func is None:
+            func = {}
+        elif not isinstance(func, dict):
             raise _protocol_error(status, "tool_call missing function object", body_text)
         tc_name = func.get("name")
         if not isinstance(tc_name, str) or not tc_name.strip():

@@ -1252,6 +1252,8 @@ class TestLocalModelErrorsAndRetries:
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": 123, "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": [], "function": {"name": "calc"}}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "id"),
             (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": "bad"}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "function"),
+            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": []}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "function"),
+            (b'{"choices": [{"message": {"content": "ok", "tool_calls": [{"id": "c1", "function": 123}]}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}', "function"),
         ],
     )
     def test_malformed_200_responses_are_not_retried(
@@ -2515,12 +2517,14 @@ class TestE9LocalModel:
         with pytest.raises(ValueError, match="nested"):
             local_model.LocalModel(model_id="m1", weights_path=[w1, sub], server="Magnitude 1.0")
 
-        # Duplicate exact path or equivalent path via '..'
-        with pytest.raises(ValueError, match="first.gguf"):
+        # Repeated exact path or equivalent path via '..' checks full message
+        with pytest.raises(ValueError) as dup_exc:
             local_model.LocalModel(model_id="m1", weights_path=[w1, w1], server="Magnitude 1.0")
+        assert str(dup_exc.value) == f"repeated weights file: {w1}"
         equiv_w1 = sub / ".." / "first.gguf"
-        with pytest.raises(ValueError, match="first.gguf"):
+        with pytest.raises(ValueError) as equiv_exc:
             local_model.LocalModel(model_id="m1", weights_path=[w1, w2, equiv_w1], server="Magnitude 1.0")
+        assert str(equiv_exc.value) == f"repeated weights file: {equiv_w1}"
 
         # Bad types or blank strings
         for bad_weights in (123, None, {w1}, [w1, 123], [w1, None], [""], ["   "]):
@@ -2637,7 +2641,7 @@ class TestE9LocalModel:
             root=ws["root"],
         )
         assert rc_dup == 1
-        assert "part1.gguf" in capsys.readouterr().err
+        assert capsys.readouterr().err.strip() == f"ERROR: repeated weights file: {w1}"
         assert not (ws["root"] / "runs" / "cli-dup-w").exists()
 
         # Missing second file fails and names it
@@ -2667,6 +2671,110 @@ class TestE9LocalModel:
         # Empty weights list via build_model raises AgentError
         with pytest.raises(agent.AgentError):
             agent.build_model("local:qwen4", weights=[], server="Magnitude 0.3.34")
+
+    @pytest.mark.parametrize(
+        "raw_tc",
+        [
+            {"id": "c1", "type": "function"},
+            {"id": "c1", "type": "function", "function": None},
+        ],
+    )
+    def test_p41_missing_or_null_function_continues_with_unnamed_tool_and_recovers(
+        self, tmp_path: Path, raw_tc: dict[str, Any]
+    ) -> None:
+        ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
+        weights = _make_weights(tmp_path)
+        replies = [
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [raw_tc],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                }
+            ),
+            _json_response(
+                {
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "recovered-missing-func"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 25, "completion_tokens": 4},
+                }
+            ),
+        ]
+        idx = 0
+
+        def handler(path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
+            nonlocal idx
+            resp = replies[idx]
+            idx += 1
+            return resp
+
+        with FakeHTTPServer(handler) as srv:
+            model = local_model.LocalModel(
+                model_id="m1",
+                base_url=srv.base_url,
+                weights_path=weights,
+                server="Magnitude 1.0",
+            )
+            summary = agent.run_agent(
+                root=ws["root"],
+                model=model,
+                split="dev",
+                store_path=ws["store"],
+                name="missing-func-run",
+                clock=_FakeClock(),
+                git_info_fn=_fake_git_info,
+            )
+
+            assert summary["answered"] == 1
+            assert summary["tool_calls"] == 1
+            assert summary["tool_errors"] == 1
+            assert len(srv.requests) == 2
+
+            req2_msgs = srv.requests[1]["json"]["messages"]
+            assert req2_msgs[2]["tool_calls"] == [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "unnamed_tool",
+                        "arguments": '{"invalid_arguments": ""}',
+                    },
+                }
+            ]
+            assert req2_msgs[3]["role"] == "tool"
+            assert req2_msgs[3]["tool_call_id"] == "c1"
+            assert "unnamed_tool" in json.loads(req2_msgs[3]["content"])["error"]
+
+        events = _read_jsonl(ws["root"] / "runs" / "missing-func-run" / "events.jsonl")
+        assert [ev["kind"] for ev in events] == [
+            "model_reply",
+            "tool_call",
+            "tool_error",
+            "model_reply",
+            "final",
+        ]
+        assert events[1]["content"] == {
+            "id": "c1",
+            "name": "unnamed_tool",
+            "arguments": {"invalid_arguments": ""},
+        }
+        assert events[2]["content"]["name"] == "unnamed_tool"
+        assert "unnamed_tool" in events[2]["content"]["error"]
+        assert _read_jsonl(ws["root"] / "runs" / "missing-func-run" / "responses.jsonl") == [
+            {"id": "q1", "response": "recovered-missing-func"}
+        ]
 
     @pytest.mark.parametrize(
         "func_obj",
