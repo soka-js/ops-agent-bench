@@ -110,7 +110,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   las 20 que no vio quien la ajustó, y quedó congelada ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)).
 - **Agente** en `main`: `scripts/agent.py` ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)) y `scripts/local_model.py`, que habla con un modelo abierto en
   este PC, con Magnitude, sin costo ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)). Va `Qwen4-35B-A3B`: con el aviso de
-  formato ([ADR 0019](docs/adr/0019-formato-y-huellas.md)) acierta 39 de las 40 de ajuste.
+  formato ([ADR 0019](docs/adr/0019-formato-y-huellas.md)) acierta las 40 de ajuste, y 20 de las 20 reservadas, que se midieron una sola vez con el agente ya congelado
+  ([ADR 0020](docs/adr/0020-congelar-el-agente.md)).
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.

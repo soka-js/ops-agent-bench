@@ -40,5 +40,25 @@ programa pidió otro modelo y sacó a Qwen4 de la memoria. Era de SOKA, y dijo q
 - La frase le dice al agente una costumbre del banco: en una comparación, la respuesta es la empresa. `lexical_v2` la aprendió de las mismas 40. Se declara.
 - P44 y P45 quedan cerrados.
 
+## Resultado
+Medido el 2026-12-29 en el commit `b479275`, con Magnitude 0.3.34. Una corrida de cada una.
+
+| Las 40 de ajuste | Antes (ADR 0019) | Después |
+|---|---|---|
+| Aciertos | 39 de 40, 87,1 a 99,6 % (Wilson 95 %) | **40 de 40**, 91,2 a 100 % |
+| De las que tienen respuesta | 30 de 31 | 31 de 31 |
+| Inventadas | 0 | 0 |
+
+**T2: se queda.** La que cambió es la que motivó la frase, y el modelo la cita al decidir. Ninguna empeoró. 33 de las 40 respuestas tienen el mismo texto que antes, y en otras
+6 solo cambia la evidencia.
+
+| Las 20 reservadas | Agente | `lexical_v2` |
+|---|---|---|
+| Aciertos | **20 de 20**, 83,9 a 100 % | 19 de 20, 76,4 a 99,1 % |
+
+- Aciertan los dos en 19 y solo el agente en 1. Con 20 preguntas eso no dice cuál es mejor.
+- El agente acertó las 15 que tienen respuesta y no inventó ninguna. Hubo 2 avisos de formato, y las 2 quedaron bien.
+- Nadie más usó Magnitude y ninguna corrida se cortó. Las 300 tardarían unas 6,2 horas, al ritmo de estas 60.
+
 ## Estado
 aprobada 2026-12-29. SOKA eligió T1 y que se midan las 20. El resto lo aprueba al pedir la tarea 30.
