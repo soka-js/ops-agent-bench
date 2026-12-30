@@ -183,18 +183,6 @@ Las encontró Claude Code con preguntas inventadas para hacerla fallar, antes de
 
 ## Conector del modelo local
 
-### P44. La versión del servidor se escribe a mano
-- **Dónde:** `--server`. Nada la compara con la versión que de verdad está corriendo.
-- **Caso:** Magnitude 0.3.58 ya está bajada en este PC y se instala al reiniciar el programa. Si eso pasa en medio de una corrida, `run.json` sigue
-  diciendo 0.3.34 y se retoma, contra K4.
-- **Por qué no detiene:** en la tarea 28 se miró la versión antes y después de cada corrida, y fue 0.3.34 siempre. En el examen hay que hacer lo mismo o
-  arreglarlo antes.
-
-### P45. Un paso que no termina en 900 segundos
-- **Caso:** Qwen3.8, `v2-dev-008`, paso 5. Agotó el tiempo tres veces y a la cuarta el servidor se quedó sin memoria. K7 no dice si eso es un fallo del
-  modelo o del servidor. Hoy cuenta como del servidor: gasta hasta una hora, para la corrida y, con temperatura 0, al retomar puede repetirse.
-- **Por qué no detiene:** con Qwen4 el paso más largo de las 40 duró 104 segundos y no hubo ningún reintento.
-
 ### P46. Dos restos de la etapa E9
 - **Un aviso que no es UTF-8:** `prompts/format_retry.md` con otros bytes da una traza de `UnicodeDecodeError` y no un `ERROR:`. `house_rules.md` y `agent_v2.md`
   ya hacían lo mismo.

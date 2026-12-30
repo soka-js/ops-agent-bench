@@ -109,7 +109,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   las plantillas ([ADR 0012](docs/adr/0012-linea-base.md)). Para `v2` está `scripts/lexical_v2.py`: acierta 19 de
   las 20 que no vio quien la ajustó, y quedó congelada ([ADR 0017](docs/adr/0017-linea-base-y-agente-en-v2.md)).
 - **Agente** en `main`: `scripts/agent.py` ([ADR 0013](docs/adr/0013-ciclo-del-agente.md)) y `scripts/local_model.py`, que habla con un modelo abierto en
-  este PC, con Magnitude, sin costo ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)). Va `Qwen4-35B-A3B`: acierta 37 de las 40 de ajuste.
+  este PC, con Magnitude, sin costo ([ADR 0018](docs/adr/0018-modelo-local-y-examen.md)). Va `Qwen4-35B-A3B`: con el aviso de
+  formato ([ADR 0019](docs/adr/0019-formato-y-huellas.md)) acierta 39 de las 40 de ajuste.
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
@@ -122,7 +123,6 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-Un aviso de formato y las huellas de todos los archivos del modelo ([ADR 0019](docs/adr/0019-formato-y-huellas.md)), en la rama `agente-local` (tarea 29), y
-las 40 de ajuste otra vez con `Qwen4-35B-A3B`. Es el primero de los dos ajustes del agente. Después, SOKA decide si usa el segundo, se miden las 20
-reservadas una sola vez y aprueba el examen. Las 20 no se le muestran a quien ajusta. Ningún examen se corre sin el sí de SOKA. Nadie que ajuste el agente o
-la línea base lee el examen de `v1` ni el de `v2`.
+El segundo y último ajuste del agente, dejarlo congelado y medir las 20 reservadas una sola vez ([ADR 0020](docs/adr/0020-congelar-el-agente.md)), en la rama
+`agente-local` (tarea 30). Después, SOKA aprueba el examen de `v2`: el agente contra `lexical_v2`, con las 300. Ningún examen se corre sin el sí de SOKA. Nadie
+ha leído el examen de `v2`, y nadie que ajuste algo lo lee.

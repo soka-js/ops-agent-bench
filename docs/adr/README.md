@@ -24,3 +24,4 @@ que él responda.
 | [D17](0017-linea-base-y-agente-en-v2.md) | Línea base y agente en `v2`: 40 preguntas para ajustar, 20 para medir una vez, y copia privada | aprobada 2026-12-28 |
 | [D18](0018-modelo-local-y-examen.md) | El examen no cambia, y el agente usa un modelo abierto en el PC de SOKA, sin costo | aprobada 2026-12-29 |
 | [D19](0019-formato-y-huellas.md) | Un aviso si la respuesta no cumple el formato, y la huella de todos los archivos del modelo | aprobada 2026-12-29 |
+| [D20](0020-congelar-el-agente.md) | El segundo ajuste, el agente congelado y las 20 reservadas, una sola vez | aprobada 2026-12-29 |
