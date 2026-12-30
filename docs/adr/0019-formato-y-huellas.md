@@ -35,5 +35,21 @@ mitad o contar mal un fallo (P41 y P42).
 - Las corridas de la tarea 28 no se pueden retomar con este código. Ya están terminadas y quedan como el "antes".
 - P44, la versión del servidor escrita a mano, y P45, un paso que no termina en 900 segundos, se deciden con el examen.
 
+## Resultado
+Medido el 2026-12-29 con las mismas 40 de ajuste, una corrida, en el commit `7555bb0`, con `Qwen4-35B-A3B` y Magnitude 0.3.34.
+
+| | Antes (ADR 0018) | Después |
+|---|---|---|
+| Aciertos | 37 de 40, 80,1 a 97,4 % (Wilson 95 %) | **39 de 40**, 87,1 a 99,6 % |
+| De las que tienen respuesta | 30 de 31 | 30 de 31 |
+| Inventadas | 0 | 0 |
+| Respuestas fuera de formato | 2 | 0 |
+
+- **Avisos: 1, y quedó en formato,** con la misma respuesta de antes y sin la explicación que había agregado.
+- **De los dos aciertos de más, uno es del aviso.** El otro salió en formato a la primera: con temperatura 0 el modelo no contesta siempre igual. 33 de las 40
+  respuestas tienen el mismo texto que antes y en otras 5 solo cambia la evidencia.
+- El fallo que queda es el mismo de antes, la cifra en vez de la empresa. Está en formato, así que no hay aviso.
+- La evidencia bajó de 30 a 28 de 31. En una de esas el modelo miró otra cuenta y acertó porque la empresa era la misma.
+
 ## Estado
 aprobada 2026-12-29. SOKA eligió el aviso (R1). El resto lo aprueba al pedir la tarea 29.
