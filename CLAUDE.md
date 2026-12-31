@@ -88,7 +88,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - [ ] 4. Evaluación del agente contra la línea base.
 - [ ] 5. Publicación (README, resultados, demo).
 
-## Estado (2026-12-29)
+## Estado (2026-12-30)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
 - `main` tiene todo lo aprobado. Hay una copia en un repositorio **privado** de GitHub, `soka-js/ops-agent-bench` (ADR 0017, A9): al cerrar una
@@ -124,6 +124,5 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-El segundo y último ajuste del agente, dejarlo congelado y medir las 20 reservadas una sola vez ([ADR 0020](docs/adr/0020-congelar-el-agente.md)), en la rama
-`agente-local` (tarea 30). Después, SOKA aprueba el examen de `v2`: el agente contra `lexical_v2`, con las 300. Ningún examen se corre sin el sí de SOKA. Nadie
-ha leído el examen de `v2`, y nadie que ajuste algo lo lee.
+El examen de `v2`, una sola vez ([ADR 0021](docs/adr/0021-plan-del-examen.md)), en la rama `examen-v2` (tarea 31): el agente contra `lexical_v2`, con las 300. Hasta calificarlo nadie
+lo lee. Después viene el análisis de los fallos y la publicación. El agente, `lexical_v2` y el calificador no cambian por lo que salga.
