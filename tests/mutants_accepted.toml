@@ -1239,3 +1239,13 @@ reason = "No written rule fixes the exact placeholder text inside invalid_argume
 ids = [
   "025c74469e",  # local_model.py _stringify_invalid_args: other text | "<arguments exceeded maximum nesting depth>" -> '<arguments exceeded maximum nesting depth>~'
 ]
+
+[[accepted]]
+reason = "Equivalent in Python for export_demo.py: 'utf-8~' is read as utf_8, and the order inside except."
+ids = [
+  "bfc7aface9",  # export_demo.py _rows: other text | "utf-8" -> 'utf-8~'
+  "db3794e524",  # export_demo.py read_log: other text | "utf-8" -> 'utf-8~'
+  "33c32f4830",  # export_demo.py build: other text | "utf-8" -> 'utf-8~'
+  "7aecda21ad",  # export_demo.py _write: other text | "utf-8" -> 'utf-8~'
+  "2e3d735b22",  # export_demo.py main: swap order | ExportError, OSError -> OSError, ExportError
+]

@@ -27,3 +27,4 @@ que él responda.
 | [D20](0020-congelar-el-agente.md) | El segundo ajuste, el agente congelado y las 20 reservadas, una sola vez | aprobada 2026-12-29 |
 | [D21](0021-plan-del-examen.md) | El plan del examen de `v2`, escrito antes de correrlo | aprobada 2026-12-30 |
 | [D22](0022-publicacion.md) | Publicación: README en inglés, números atados a los resultados y demo como página fija | aprobada 2026-12-31 |
+| [D23](0023-demo-y-pruebas-automaticas.md) | La demo sale del registro del examen, y pruebas automáticas en GitHub | aprobada 2026-12-31 |

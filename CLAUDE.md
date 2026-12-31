@@ -125,5 +125,5 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-La publicación ([ADR 0022](docs/adr/0022-publicacion.md)). La tarea 32 trae el README, el análisis de los fallos y la licencia. Después viene la demo, y al final hacer público el
-repositorio, que necesita el sí de SOKA. El agente, `lexical_v2`, el calificador y el banco no cambian.
+La publicación ([ADR 0022](docs/adr/0022-publicacion.md)). Ya están el README, el análisis de los fallos, la licencia, la demo en `docs/demo/` y las pruebas automáticas
+([ADR 0023](docs/adr/0023-demo-y-pruebas-automaticas.md)). Falta la última revisión del historial y hacer público el repositorio, que necesita el sí de SOKA. El agente, `lexical_v2`, el calificador y el banco no cambian.
