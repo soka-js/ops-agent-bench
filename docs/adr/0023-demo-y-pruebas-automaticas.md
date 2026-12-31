@@ -5,7 +5,8 @@ SOKA vio la demo y le gustó. La tarea 32 trajo además la lectura de alguien qu
 
 ## Decisión
 - **X1. La demo vive en `docs/demo/`:** una página y 31 archivos de datos. No llama a ningún modelo.
-- **X2. Los datos salen del registro.** `scripts/export_demo.py` los arma y `tests/test_demo.py` los vuelve a armar y compara byte por byte. También comprueba los números escritos en la página.
+- **X2. Los datos salen del registro.** `scripts/export_demo.py` los arma y `tests/test_demo.py` los vuelve a armar y compara byte por byte. También comprueba los números del resultado que están escritos en la página. Las horas, el equipo y las preguntas de práctica
+  se revisaron a mano. Si al registro o a los resultados les falta o les sobra una pregunta, un resultado o un tipo de evento, el programa se detiene.
 - **X3. El registro completo del examen entra a git,** comprimido, en `results/examen_v2/agente/events.jsonl.gz`. Su contenido tiene que dar la huella de `events.sha256`, que se guardó al calificar.
 - **X4. Entrada guiada:** tres preguntas a un clic. Una que solo acertó el agente (061), una en la que no supo parar (148) y una que leyó mal (164).
 - **X5. Cuando los dos coinciden.** El agente y las reglas dieron la misma respuesta en 218 preguntas, y las 218 están bien. Se vio después del examen: se cuenta como una pista, no como un resultado.

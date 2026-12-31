@@ -252,7 +252,7 @@ function callBox(r,c){const d=el('div','call'),a=c.args||{},v=c.result,co=r.name
  else if(c.name==='calculate'){title='Calculates '+a.expression;rows=[];note='= '+(v?.result??'error')}
  else title=c.name;
  d.append(el('p','',title));const cap=6;if(rows.length){const s=el('div','scroll');s.append(table(rows.slice(0,cap)));d.append(s);if(rows.length>cap){const b=el('button','more','Show all '+rows.length+' lines');b.onclick=()=>{s.replaceChildren(table(rows));b.remove()};d.append(b)}}
- if(note)d.append(el('em','num',note));return d}
+ if(v?.truncated)note='The tool returned '+rows.length+' of '+nf(v.total)+' lines';if(note)d.append(el('em','num',note));return d}
 function turnBox(r,t,n,last){const li=el('li');
  if(t.note){li.append(el('h3','',{format_retry:'The program asks once for the right format',max_steps:'It has used its 12 steps',error:'The model server failed, and the question started again'}[t.note]));return li}
  const h=el('h3','',t.calls.length?'Step '+n+' ':t.cut?'It runs out of room ':'It answers ');h.append(el('small','num',Math.round(t.sec)+' s'));li.append(h);

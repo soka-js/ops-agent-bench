@@ -101,7 +101,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - La respuesta exacta tiene dos cálculos independientes, `scripts/calc.py` (Antigravity) y
   `scripts/calc_sql.py` (Claude Code). Coinciden en 4.620 empresas y 49.417 valores.
 - **Banco v2 congelado** en `benchmark/v2/`: 300 de examen y 60 de ajuste, con otra redacción y cinco tipos difíciles
-  ([ADR 0015](docs/adr/0015-banco-v2.md) y [ADR 0016](docs/adr/0016-congelar-y-calificar-v2.md)). El examen se escribió a ciegas: nadie lo ha leído.
+  ([ADR 0015](docs/adr/0015-banco-v2.md) y [ADR 0016](docs/adr/0016-congelar-y-calificar-v2.md)). El examen se escribió a ciegas: quien dirigía solo vio ids, códigos y conteos hasta que se calificó.
 - **Calificador** en `main`: `scripts/grade.py` ([ADR 0010](docs/adr/0010-calificador.md)), para `v1` y `v2`.
 - **Almacén y herramientas** en `main`: `scripts/store.py` y `scripts/tools.py`
   ([ADR 0011](docs/adr/0011-datos-y-herramientas.md)). El almacén se reconstruye en `build/`.
@@ -126,4 +126,5 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 
 ## Siguiente paso
 La publicación ([ADR 0022](docs/adr/0022-publicacion.md)). Ya están el README, el análisis de los fallos, la licencia, la demo en `docs/demo/` y las pruebas automáticas
-([ADR 0023](docs/adr/0023-demo-y-pruebas-automaticas.md)). Falta la última revisión del historial y hacer público el repositorio, que necesita el sí de SOKA. El agente, `lexical_v2`, el calificador y el banco no cambian.
+([ADR 0023](docs/adr/0023-demo-y-pruebas-automaticas.md)). Faltan los pasos que hace SOKA en GitHub: la versión `v1.0` con los tres ZIP, hacer público el repositorio y activar Pages en `docs/`. La meta 5 se cierra cuando la
+demo y los enlaces del README abran sin sesión. El agente, `lexical_v2`, el calificador y el banco no cambian.

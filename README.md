@@ -72,13 +72,13 @@ flowchart LR
 - **The plan came before the run.** [What would count as winning](docs/adr/0021-plan-del-examen.md) was on GitHub at 07:46 UTC on 31 December 2026, in commit `b07ed3d`. The agent gave its first reply at 08:06.
 - **One attempt.** Two AI readers checked each question before the exam was frozen. After that nobody opened it until it was graded, and each system took it once. A server error stopped the agent on question 014. It started that question again and failed it.
 - **Same preparation.** Both systems were tuned on the same 40 practice questions, twice at most, and then frozen. Twenty more were kept aside and used once.
-- **Tests that notice.** Over 1,500 tests. A script changes one thing at a time in the code and checks that some test fails. The changes that no test notices are [listed with a reason](tests/mutants_accepted.toml).
+- **Tests that notice.** Over 1,500 tests. A script changes one thing at a time in 13 of the 21 programs, among them the agent, the tools, the rules and the grader, and checks that some test fails. The changes it makes that no test notices are [listed with a reason](tests/mutants_accepted.toml). The two programs that work out the answers are not among the 13: they check each other.
 
 ## What it does not show
 
 - It is one model and one run. Even at temperature 0 the agent does not always give the same answer twice.
 - Gemini wrote the questions and, in a separate conversation, the rules too. That should favour the rules.
-- Other choices may favour the agent. An AI wrote the questions and an AI answers them. A third of them describe the figure in everyday words, which is harder for rules. The agent is told two habits of the exam: asked which of several companies is highest, answer with the company; asked for a company and then for one of its figures, answer with the figure. The rules were tuned for two rounds and then left with [known gaps](docs/pendientes.md).
+- Other choices may favour the agent. An AI wrote the questions and an AI answers them. Claude took part in the design of both the exam and the agent. The two readers that checked the exam questions were Claude models too, in separate conversations. The conversations that designed and tuned the agent did not see those questions until they were graded. A third of them describe the figure in everyday words, which is harder for rules. The agent is told two habits of the exam: asked which of several companies is highest, answer with the company; asked for a company and then for one of its figures, answer with the figure. The rules were tuned for two rounds and then left with [known gaps](docs/pendientes.md).
 - It covers thirteen figures from annual filings, for two fiscal years and two countries.
 - The exam is now public, so it cannot measure a version tuned after seeing it. That needs new questions.
 
@@ -129,7 +129,7 @@ Its answers and its log go to `runs/my-run/`. To grade them, give its `responses
 
 ## How it was built
 
-I ran this project the way I would run a team of agents. Claude proposed designs as options and checked the work, and I chose. Claude Code, on my PC, and Gemini, through Google's Antigravity, wrote the code. A stage closed only when its tests passed and its output had been reviewed. Known gaps are listed in [docs/pendientes.md](docs/pendientes.md), and the decisions and work orders are in the repository too.
+I ran this project the way I would run a team of agents. Claude proposed designs as options and checked the work, and I chose. Claude Code, on my PC, and Gemini, through Google's Antigravity, wrote the code. A stage closed only when its tests passed and its output had been reviewed. One of those rules changed on the way: the first way of checking the tests fell short of its minimum on the tools, and [another one replaced it](docs/adr/0014-calidad-de-las-pruebas.md). Known gaps are listed in [docs/pendientes.md](docs/pendientes.md), and the decisions and work orders are in the repository too.
 
 ## Data and licences
 

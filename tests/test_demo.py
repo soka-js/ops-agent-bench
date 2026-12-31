@@ -47,6 +47,8 @@ def test_the_score_on_the_page_matches_the_results() -> None:
         f"while the agent stays at {_count(words='described', agent='correct')}"
     ) in PAGE
     assert all(q["program"] == "correct" for q in INDEX if q["right"]["status"] == "no_answer")
+    assert "it never fails to say that a question has no answer" in PAGE
+    assert "less than once in 100,000 exams" in PAGE and grade.mcnemar_p(ONLY_AGENT, ONLY_PROGRAM) < 1e-5
 
 
 def test_the_causes_on_the_page_match_the_results() -> None:
@@ -60,6 +62,7 @@ def test_equal_answers_are_counted_from_the_results() -> None:
     same = [q for q in INDEX if q["agent_said"] and q["agent_said"] == q["program_said"]]
     assert all(q["agent"] == q["program"] == "correct" for q in same)
     rest = len(INDEX) - len(same)
+    assert f"grid-template-columns:{len(same)}fr {rest}fr" in PAGE
     assert f"<b>{len(same)}</b>same answer, all of them right" in PAGE
     assert f"<b>{rest}</b>different answers: the agent was right in {ONLY_AGENT} and the program in {ONLY_PROGRAM}" in PAGE
     assert f"gave the same answer to {len(same)} questions, and all {len(same)} were right" in README

@@ -190,3 +190,9 @@ Las encontró Claude Code con preguntas inventadas para hacerla fallar, antes de
   de la E9 lo permite. Con menos, o si llegan como texto, siguen como `invalid_arguments`.
 - **Por qué no detiene:** el primero se ve antes de crear la corrida, y los tres archivos están en git con su huella en `run.json`. El segundo se ve y no da un dato falso,
   y Magnitude manda los argumentos como texto.
+
+## Demo
+
+### P47. Ninguna prueba mira el JavaScript de la página
+- `tests/test_demo.py` lee el texto y los datos, no lo que se dibuja. Si se cambiaran agente y programa en las burbujas, pasaría.
+- **Por qué no detiene:** se revisó en Chrome con las 300 preguntas. Hay que volver a mirarla si cambia `docs/demo/index.html`.

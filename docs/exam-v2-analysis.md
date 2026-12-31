@@ -66,6 +66,6 @@ On the 20 questions kept aside, the rules got 19. On the exam they got 79.3%. A 
 None of this was tested, and each idea needs new questions to measure it.
 
 1. Stop the model when it goes in circles: a smaller limit per thought, a check for repeated sentences, or a prompt to answer with what it has.
-2. Return totals before their sub-accounts when the agent searches.
+2. Return totals before their sub-accounts when the agent searches. That would help in one of the three cases. In the other two the search never returned the total.
 3. Show amounts in full units instead of thousands, so that a scale cannot be misread.
 4. Ask people to write the questions.
