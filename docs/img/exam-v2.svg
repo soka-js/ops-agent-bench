@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" width="760" height="250" role="img" aria-label="Right answers out of 300: AI agent 278, Tuned rules 238, Tuned rules, no glossary 141, First version of the rules 70" font-family="Archivo, Helvetica Neue, Arial, sans-serif">
+<rect width="760" height="250" fill="#ffffff"/>
+<text x="24" y="36" font-size="17" font-weight="700" fill="#26232a">Right answers out of 300</text>
+<text x="200" y="77" font-size="14" text-anchor="end" fill="#26232a">AI agent</text>
+<path d="M214 60H651.1a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4H214z" fill="#c81e5b"/>
+<text x="665.1" y="78" font-size="16" font-weight="700" fill="#26232a">278</text>
+<text x="200" y="121" font-size="14" text-anchor="end" fill="#26232a">Tuned rules</text>
+<path d="M214 104H587.6a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4H214z" fill="#b9aeb5"/>
+<text x="601.6" y="122" font-size="16" font-weight="700" fill="#26232a">238</text>
+<text x="200" y="165" font-size="14" text-anchor="end" fill="#26232a">Tuned rules, no glossary</text>
+<path d="M214 148H433.7a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4H214z" fill="#b9aeb5"/>
+<text x="447.7" y="166" font-size="16" font-weight="700" fill="#26232a">141</text>
+<text x="200" y="209" font-size="14" text-anchor="end" fill="#26232a">First version of the rules</text>
+<path d="M214 192H321.1a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4H214z" fill="#b9aeb5"/>
+<text x="335.1" y="210" font-size="16" font-weight="700" fill="#26232a">70</text>
+<path d="M214 52V228" stroke="#26232a" stroke-width="1"/></svg>

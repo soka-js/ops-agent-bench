@@ -84,11 +84,11 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - [x] 1. Banco de pruebas pre-registrado (preguntas, respuestas exactas, criterio de acierto). `v1` cerrado el
       2026-12-24 y `v2` el 2026-12-28.
 - [x] 2. Línea base sin IA. Cerrada el 2026-12-28 con `lexical_v2`.
-- [ ] 3. Agente con registro de cada ejecución.
+- [x] 3. Agente con registro de cada ejecución. Cerrada el 2026-12-29, congelado con `Qwen4-35B-A3B`.
 - [x] 4. Evaluación del agente contra la línea base. Cerrada el 2026-12-31 con el examen de `v2`.
 - [ ] 5. Publicación (README, resultados, demo).
 
-## Estado (2026-12-30)
+## Estado (2026-12-31)
 - Meta 0 cerrada: Claude revisó el paquete desde el chat y SOKA lo confirmó.
 - CVM 2024 y 2025 y SEC 2026q1: descargados, congelados y con `verify` en OK.
 - `main` tiene todo lo aprobado. Hay una copia en un repositorio **privado** de GitHub, `soka-js/ops-agent-bench` (ADR 0017, A9): al cerrar una
@@ -125,5 +125,5 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
   pasó de 99 % a 92,4 %.
 
 ## Siguiente paso
-El examen de `v2`, una sola vez ([ADR 0021](docs/adr/0021-plan-del-examen.md)), en la rama `examen-v2` (tarea 31): el agente contra `lexical_v2`, con las 300. Hasta calificarlo nadie
-lo lee. Después viene el análisis de los fallos y la publicación. El agente, `lexical_v2` y el calificador no cambian por lo que salga.
+La publicación ([ADR 0022](docs/adr/0022-publicacion.md)). La tarea 32 trae el README, el análisis de los fallos y la licencia. Después viene la demo, y al final hacer público el
+repositorio, que necesita el sí de SOKA. El agente, `lexical_v2`, el calificador y el banco no cambian.

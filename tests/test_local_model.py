@@ -2938,6 +2938,10 @@ class TestE9LocalModel:
         ws = _setup_workspace(tmp_path, questions=[{"id": "q1", "question": "Q1"}], real_store=True)
         weights = _make_weights(tmp_path)
         deep_obj = '{"a":' * 9600 + "1" + "}" * 9600
+        try:
+            json.loads(deep_obj)
+        except RecursionError:
+            pytest.skip("this Python cannot read 9,600 nested levels")
         body1 = (
             '{"choices":[{"message":{"role":"assistant","content":"","tool_calls":['
             '{"id":"tc_deep","type":"function","function":{"name":"calculate","arguments":'
