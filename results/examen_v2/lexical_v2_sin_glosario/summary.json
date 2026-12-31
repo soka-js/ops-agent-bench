@@ -1,0 +1,346 @@
+{
+  "name": "lexical_v2_sin_glosario",
+  "split": "exam",
+  "benchmark": "v2",
+  "hits": 141,
+  "total": 300,
+  "accuracy": 0.47,
+  "ci95": [
+    0.4142588116594049,
+    0.5264997666140677
+  ],
+  "outcomes": {
+    "correct": 141,
+    "wrong": 3,
+    "missing": 0,
+    "bad_format": 0,
+    "invented": 0,
+    "gave_up": 156
+  },
+  "details": {
+    "wrong_field": 0,
+    "other_company": 1,
+    "unknown_company": 0,
+    "sign": 0,
+    "scale": 0,
+    "percent": 0,
+    "other_metric": 0,
+    "other": 2
+  },
+  "by_type": {
+    "direct": {
+      "hits": 21,
+      "total": 50,
+      "accuracy": 0.42,
+      "ci95": [
+        0.2937500335471198,
+        0.5576655823142177
+      ]
+    },
+    "calculation": {
+      "hits": 19,
+      "total": 50,
+      "accuracy": 0.38,
+      "ci95": [
+        0.25862789310193596,
+        0.5184955306900701
+      ]
+    },
+    "comparison": {
+      "hits": 20,
+      "total": 50,
+      "accuracy": 0.4,
+      "ci95": [
+        0.2760838973025655,
+        0.5381856225241064
+      ]
+    },
+    "no_answer": {
+      "hits": 50,
+      "total": 50,
+      "accuracy": 1.0,
+      "ci95": [
+        0.9286524008666414,
+        1.0
+      ]
+    },
+    "two_step": {
+      "hits": 5,
+      "total": 20,
+      "accuracy": 0.25,
+      "ci95": [
+        0.11186170140766569,
+        0.46870087761874407
+      ]
+    },
+    "count": {
+      "hits": 6,
+      "total": 20,
+      "accuracy": 0.3,
+      "ci95": [
+        0.14547724486760433,
+        0.5189728183535235
+      ]
+    },
+    "cross": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "restated": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "trap": {
+      "hits": 20,
+      "total": 20,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8388748419471806,
+        1.0
+      ]
+    }
+  },
+  "by_source": {
+    "sec": {
+      "hits": 106,
+      "total": 130,
+      "accuracy": 0.8153846153846154,
+      "ci95": [
+        0.7399815612194086,
+        0.8726836078733347
+      ]
+    },
+    "cvm": {
+      "hits": 35,
+      "total": 150,
+      "accuracy": 0.23333333333333334,
+      "ci95": [
+        0.17282631511397298,
+        0.3071578152156679
+      ]
+    },
+    "both": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    }
+  },
+  "by_type_and_source": {
+    "direct/sec": {
+      "hits": 21,
+      "total": 25,
+      "accuracy": 0.84,
+      "ci95": [
+        0.6534637839282114,
+        0.9359654854332357
+      ]
+    },
+    "direct/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "calculation/sec": {
+      "hits": 19,
+      "total": 25,
+      "accuracy": 0.76,
+      "ci95": [
+        0.5657031664457093,
+        0.8850368630659855
+      ]
+    },
+    "calculation/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "comparison/sec": {
+      "hits": 20,
+      "total": 25,
+      "accuracy": 0.8,
+      "ci95": [
+        0.6086904963045967,
+        0.9113941531319742
+      ]
+    },
+    "comparison/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "no_answer/sec": {
+      "hits": 25,
+      "total": 25,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8668077490609514,
+        1.0
+      ]
+    },
+    "no_answer/cvm": {
+      "hits": 25,
+      "total": 25,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8668077490609514,
+        1.0
+      ]
+    },
+    "two_step/sec": {
+      "hits": 5,
+      "total": 10,
+      "accuracy": 0.5,
+      "ci95": [
+        0.236593090512564,
+        0.763406909487436
+      ]
+    },
+    "two_step/cvm": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "count/sec": {
+      "hits": 6,
+      "total": 10,
+      "accuracy": 0.6,
+      "ci95": [
+        0.3126737697336583,
+        0.8318196702937638
+      ]
+    },
+    "count/cvm": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "cross/both": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "restated/cvm": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "trap/sec": {
+      "hits": 10,
+      "total": 10,
+      "accuracy": 1.0,
+      "ci95": [
+        0.7224672001371106,
+        1.0
+      ]
+    },
+    "trap/cvm": {
+      "hits": 10,
+      "total": 10,
+      "accuracy": 1.0,
+      "ci95": [
+        0.7224672001371106,
+        1.0
+      ]
+    }
+  },
+  "by_block": {
+    "R": {
+      "hits": 110,
+      "total": 200,
+      "accuracy": 0.55,
+      "ci95": [
+        0.4807561513847569,
+        0.6173593159775166
+      ]
+    },
+    "D": {
+      "hits": 31,
+      "total": 100,
+      "accuracy": 0.31,
+      "ci95": [
+        0.2277969721237604,
+        0.40626055719489407
+      ]
+    }
+  },
+  "by_words": {
+    "usual": {
+      "hits": 52,
+      "total": 100,
+      "accuracy": 0.52,
+      "ci95": [
+        0.4231657776522396,
+        0.615354482419481
+      ]
+    },
+    "other_name": {
+      "hits": 50,
+      "total": 100,
+      "accuracy": 0.5,
+      "ci95": [
+        0.4038315303659957,
+        0.5961684696340044
+      ]
+    },
+    "described": {
+      "hits": 39,
+      "total": 100,
+      "accuracy": 0.39,
+      "ci95": [
+        0.3001687400639442,
+        0.4879698295415926
+      ]
+    }
+  },
+  "invented_rate": 0.0,
+  "gave_up_rate": 0.6782608695652174,
+  "evidence": {
+    "ok": 70,
+    "total": 74
+  },
+  "responses_sha256": "fc2615bf6e78d700849d24ce6e4396ca9b0371834a95fecb59aaea0d9905a4e7",
+  "answers_sha256": "0df88279e346c9a9630a73a7724cadd68e522fdee33972c6f1309c7604ef840d",
+  "grader_sha256": "a09832e8ae6bd64f6a142db058ae98715ff5c2bef051b503ce2128e381aa6913"
+}

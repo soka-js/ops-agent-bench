@@ -1,0 +1,346 @@
+{
+  "name": "lexical",
+  "split": "exam",
+  "benchmark": "v2",
+  "hits": 70,
+  "total": 300,
+  "accuracy": 0.23333333333333334,
+  "ci95": [
+    0.18902823823172718,
+    0.284381346421364
+  ],
+  "outcomes": {
+    "correct": 70,
+    "wrong": 0,
+    "missing": 0,
+    "bad_format": 0,
+    "invented": 0,
+    "gave_up": 230
+  },
+  "details": {
+    "wrong_field": 0,
+    "other_company": 0,
+    "unknown_company": 0,
+    "sign": 0,
+    "scale": 0,
+    "percent": 0,
+    "other_metric": 0,
+    "other": 0
+  },
+  "by_type": {
+    "direct": {
+      "hits": 0,
+      "total": 50,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.07134759913335872
+      ]
+    },
+    "calculation": {
+      "hits": 0,
+      "total": 50,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.07134759913335872
+      ]
+    },
+    "comparison": {
+      "hits": 0,
+      "total": 50,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.07134759913335872
+      ]
+    },
+    "no_answer": {
+      "hits": 50,
+      "total": 50,
+      "accuracy": 1.0,
+      "ci95": [
+        0.9286524008666414,
+        1.0
+      ]
+    },
+    "two_step": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "count": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "cross": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "restated": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "trap": {
+      "hits": 20,
+      "total": 20,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8388748419471806,
+        1.0
+      ]
+    }
+  },
+  "by_source": {
+    "sec": {
+      "hits": 35,
+      "total": 130,
+      "accuracy": 0.2692307692307692,
+      "ci95": [
+        0.20041698278268352,
+        0.35129143007628477
+      ]
+    },
+    "cvm": {
+      "hits": 35,
+      "total": 150,
+      "accuracy": 0.23333333333333334,
+      "ci95": [
+        0.17282631511397298,
+        0.3071578152156679
+      ]
+    },
+    "both": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    }
+  },
+  "by_type_and_source": {
+    "direct/sec": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "direct/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "calculation/sec": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "calculation/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "comparison/sec": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "comparison/cvm": {
+      "hits": 0,
+      "total": 25,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.1331922509390485
+      ]
+    },
+    "no_answer/sec": {
+      "hits": 25,
+      "total": 25,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8668077490609514,
+        1.0
+      ]
+    },
+    "no_answer/cvm": {
+      "hits": 25,
+      "total": 25,
+      "accuracy": 1.0,
+      "ci95": [
+        0.8668077490609514,
+        1.0
+      ]
+    },
+    "two_step/sec": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "two_step/cvm": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "count/sec": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "count/cvm": {
+      "hits": 0,
+      "total": 10,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.2775327998628892
+      ]
+    },
+    "cross/both": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "restated/cvm": {
+      "hits": 0,
+      "total": 20,
+      "accuracy": 0.0,
+      "ci95": [
+        0.0,
+        0.16112515805281938
+      ]
+    },
+    "trap/sec": {
+      "hits": 10,
+      "total": 10,
+      "accuracy": 1.0,
+      "ci95": [
+        0.7224672001371106,
+        1.0
+      ]
+    },
+    "trap/cvm": {
+      "hits": 10,
+      "total": 10,
+      "accuracy": 1.0,
+      "ci95": [
+        0.7224672001371106,
+        1.0
+      ]
+    }
+  },
+  "by_block": {
+    "R": {
+      "hits": 50,
+      "total": 200,
+      "accuracy": 0.25,
+      "ci95": [
+        0.195081680068175,
+        0.31434098312045833
+      ]
+    },
+    "D": {
+      "hits": 20,
+      "total": 100,
+      "accuracy": 0.2,
+      "ci95": [
+        0.1333669333310325,
+        0.2888291655931589
+      ]
+    }
+  },
+  "by_words": {
+    "usual": {
+      "hits": 23,
+      "total": 100,
+      "accuracy": 0.23,
+      "ci95": [
+        0.1584326588030345,
+        0.3215438302287378
+      ]
+    },
+    "other_name": {
+      "hits": 24,
+      "total": 100,
+      "accuracy": 0.24,
+      "ci95": [
+        0.16691325556948772,
+        0.33232336349814473
+      ]
+    },
+    "described": {
+      "hits": 23,
+      "total": 100,
+      "accuracy": 0.23,
+      "ci95": [
+        0.1584326588030345,
+        0.3215438302287378
+      ]
+    }
+  },
+  "invented_rate": 0.0,
+  "gave_up_rate": 1.0,
+  "evidence": {
+    "ok": 0,
+    "total": 0
+  },
+  "responses_sha256": "d8a75dae6689144639451604f77492e0fe7eb64ef161eb774d62b4051901d8c3",
+  "answers_sha256": "0df88279e346c9a9630a73a7724cadd68e522fdee33972c6f1309c7604ef840d",
+  "grader_sha256": "a09832e8ae6bd64f6a142db058ae98715ff5c2bef051b503ce2128e381aa6913"
+}

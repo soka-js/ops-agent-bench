@@ -85,7 +85,7 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
       2026-12-24 y `v2` el 2026-12-28.
 - [x] 2. Línea base sin IA. Cerrada el 2026-12-28 con `lexical_v2`.
 - [ ] 3. Agente con registro de cada ejecución.
-- [ ] 4. Evaluación del agente contra la línea base.
+- [x] 4. Evaluación del agente contra la línea base. Cerrada el 2026-12-31 con el examen de `v2`.
 - [ ] 5. Publicación (README, resultados, demo).
 
 ## Estado (2026-12-30)
@@ -115,7 +115,8 @@ Sobre el ZIP de 2026q1 con SHA-256 `d18c01c6…`:
 - Errores conocidos que no detienen nada: `docs/pendientes.md`.
 - **Calidad de las pruebas:** `scripts/mutate.py` cambia una cosa a la vez en un script y las pruebas
   tienen que notarlo ([ADR 0014](docs/adr/0014-calidad-de-las-pruebas.md)). Reemplaza los ensayos de 12.
-- Ningún examen se ha corrido. Cada corrida queda en `results/exam_runs.jsonl`.
+- **Examen de `v2`, corrido una sola vez el 2026-12-31** ([ADR 0021](docs/adr/0021-plan-del-examen.md)): el agente acierta 278 de 300 y `lexical_v2` 238 de 300
+  (McNemar exacta, p = 0,0000086). Gana el agente. Cada corrida queda en `results/exam_runs.jsonl`.
 - El agente y la línea base solo pueden ver `questions.jsonl`. Nada que corra un agente debe
   tener acceso al resto de `benchmark/`.
 - DuckDB 2.0.1 instalado en `.venv`: primera dependencia del proyecto.

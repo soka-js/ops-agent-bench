@@ -1,0 +1,62 @@
+{
+  "name": "examen-v2",
+  "model": "local:hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
+  "model_settings": {
+    "base_url": "http://127.0.0.1:10100/inference/v1",
+    "server": "Magnitude 0.3.34, contexto 262144",
+    "weights": [
+      {
+        "file": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
+        "bytes": 13386391840,
+        "sha256": "69d0b85a261668d35177ec19c25cbbc813554febd217c8245ae47c21ed9f03e3"
+      },
+      {
+        "file": "Qwen4-35B-A3B-ngram-Q8_0.gguf",
+        "bytes": 21760487616,
+        "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+      },
+      {
+        "file": "mmproj-Qwen4-35B-A3B-BF16.gguf",
+        "bytes": 902822048,
+        "sha256": "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a"
+      },
+      {
+        "file": "Qwen4-35B-A3B-DFlash2-BF16.gguf",
+        "bytes": 790364160,
+        "sha256": "3e70eb0111259b934391ebe70ce2dbb4a9c59426ced9c1a03dd022c5e6f4729f"
+      }
+    ],
+    "temperature": 0,
+    "seed": 2027,
+    "max_output_tokens": 8192,
+    "timeout_s": 900
+  },
+  "benchmark": "v2",
+  "split": "exam",
+  "prompt_file": "prompts/agent_v2.md",
+  "prompt_sha256": "fc01a3090ae81708003803ae03c383a5bd2f1ebb6e7a19286845900a51b268b5",
+  "house_rules_sha256": "696895ffeeb15ad47a7de51ce1f3ed6db4b9a5e29d910945f288d6361d9a5529",
+  "format_retry_sha256": "e24d395a6b2fb8b25d5f9a9400af4710d293a84d4ed1c7969e1e28bbf1ecfd8e",
+  "questions_sha256": "db54a3f7e20d1162b57305cbc4d74726519a7ba1ea28c8cba1856c53c917e972",
+  "store_sha256": "a7d6df2edb1561a7467018cbe28d2a155def289ee6d82ae8e33b4eb6da689b9f",
+  "code_commit": "b07ed3d7d91cd7d27da72ed5c1dff5b6c106597d",
+  "code_dirty": false,
+  "max_steps": 12,
+  "started_utc": "2026-12-31T08:05:59Z",
+  "finished_utc": "2026-12-31T15:07:08Z",
+  "questions": 300,
+  "answered": 300,
+  "steps": 1594,
+  "tool_calls": 3492,
+  "tool_errors": 0,
+  "input_tokens": 9609578,
+  "output_tokens": 517390,
+  "resumed": [
+    {
+      "utc": "2026-12-31T08:25:35Z",
+      "code_commit": "b07ed3d7d91cd7d27da72ed5c1dff5b6c106597d",
+      "code_dirty": false,
+      "dropped": {}
+    }
+  ]
+}
